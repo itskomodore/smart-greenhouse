@@ -15,12 +15,6 @@ cmake-build-*/
 # Claude Code local settings (keep shared .claude/ config tracked)
 .claude/settings.local.json
 
-# Secrets / local env
-.env
-.env.*
-!.env.example
-*.pem.key
-*.key
 
 # Node / edge service
 node_modules/
