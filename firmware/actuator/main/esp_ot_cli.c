@@ -21,6 +21,7 @@
 #include "esp_event.h"
 #include "esp_log.h"
 #include "esp_netif.h"
+#include "esp_netif_sntp.h"
 #include "esp_netif_types.h"
 #include "esp_openthread.h"
 #include "esp_openthread_lock.h"
@@ -30,6 +31,11 @@
 #include "esp_vfs_eventfd.h"
 #include "nvs_flash.h"
 #include "ot_examples_common.h"
+#include "openthread/dataset.h"
+#include "openthread/thread.h"
+#include "openthread/thread_ftd.h"
+#include "pump_control.h"
+#include "pump_coap.h"
 
 #if CONFIG_OPENTHREAD_STATE_INDICATOR_ENABLE
 #include "ot_led_strip.h"
@@ -45,6 +51,13 @@
 
 #define TAG "ot_esp_cli"
 
+static void on_time_synced(struct timeval *tv)
+{
+    (void)tv;
+    pump_control_time_synced();
+    ESP_LOGI(TAG, "Actuator clock synchronized");
+}
+
 void app_main(void)
 {
     // Used eventfds:
@@ -55,7 +68,9 @@ void app_main(void)
         .max_fds = 3,
     };
 
+    ESP_ERROR_CHECK(pump_control_init_gpio());
     ESP_ERROR_CHECK(nvs_flash_init());
+    ESP_ERROR_CHECK(pump_control_init());
     ESP_ERROR_CHECK(esp_event_loop_create_default());
 #if CONFIG_OPENTHREAD_PLATFORM_NETIF
     ESP_ERROR_CHECK(esp_netif_init());
@@ -82,13 +97,39 @@ void app_main(void)
     };
 
     ESP_ERROR_CHECK(esp_openthread_start(&config));
+
+    otInstance *instance = esp_openthread_get_instance();
+    otLinkModeConfig mode = {
+        .mRxOnWhenIdle = true,
+        .mDeviceType = true,
+        .mNetworkData = true,
+    };
+    ESP_ERROR_CHECK(esp_openthread_lock_acquire(portMAX_DELAY) ? ESP_OK : ESP_FAIL);
+    otError mode_error = otThreadSetLinkMode(instance, mode);
+    otError router_error = otThreadSetRouterEligible(instance, false);
+    otError coap_error = pump_coap_start(instance);
+    esp_err_t join_error = ESP_OK;
+    otOperationalDatasetTlvs dataset;
+    if (mode_error == OT_ERROR_NONE && router_error == OT_ERROR_NONE && coap_error == OT_ERROR_NONE &&
+        otDatasetGetActiveTlvs(instance, &dataset) == OT_ERROR_NONE) {
+        join_error = esp_openthread_auto_start(&dataset);
+    }
+    esp_openthread_lock_release();
+    ESP_ERROR_CHECK(mode_error == OT_ERROR_NONE ? ESP_OK : ESP_FAIL);
+    ESP_ERROR_CHECK(router_error == OT_ERROR_NONE ? ESP_OK : ESP_FAIL);
+    ESP_ERROR_CHECK(coap_error == OT_ERROR_NONE ? ESP_OK : ESP_FAIL);
+    ESP_ERROR_CHECK(join_error);
+
+    if (CONFIG_ACTUATOR_SNTP_SERVER[0] != '\0') {
+        esp_sntp_config_t sntp = ESP_NETIF_SNTP_DEFAULT_CONFIG(CONFIG_ACTUATOR_SNTP_SERVER);
+        sntp.sync_cb = on_time_synced;
+        sntp.wait_for_sync = false;
+        ESP_ERROR_CHECK(esp_netif_sntp_init(&sntp));
+    }
 #if CONFIG_OPENTHREAD_CLI_ESP_EXTENSION
     esp_cli_custom_command_init();
 #endif
 #if CONFIG_OPENTHREAD_STATE_INDICATOR_ENABLE
     ESP_ERROR_CHECK(esp_openthread_state_indicator_init(esp_openthread_get_instance()));
-#endif
-#if CONFIG_OPENTHREAD_NETWORK_AUTO_START
-    ot_network_auto_start();
 #endif
 }

@@ -21,7 +21,7 @@ A battery-powered ESP32-C6 sensor node reports over Thread every 5 minutes. An *
 | [sim/](sim/) | Sensor simulator (normal, drying, stuck, garbage) |
 | [deploy/](deploy/) | systemd units, `install.sh` for Raspberry Pi OS, journald config |
 | [docs/](docs/) | [README](docs/README.md) (full guide and runbook), [API.md](docs/API.md), [ADRs](docs/adr/) |
-| [firmware/](firmware/) | Node firmware (sensor, Thread border router) |
+| [firmware/](firmware/) | Sensor and [pump actuator](firmware/actuator/README.md) firmware |
 
 The Thread border router (OTBR) and the cloud sync are out of scope for the edge app. The database has an `outbox` table and a stub gateway so a cloud sync can be added later.
 
@@ -94,7 +94,7 @@ The installer stops the service first (which sends a pump OFF), rebuilds edge an
 ## Assumptions and known limitations
 
 - The capacitive soil sensor reads **lower when wetter**. The default calibration (dry 3000, wet 1200) is a placeholder; calibrate on the dashboard.
-- The actuator API (`PUT /pump` with `cmd`, `max_s`, `id`, `exp`) is **assumed**. All paths and payload shapes live in [edge/src/actuator/adapter.ts](edge/src/actuator/adapter.ts) so the firmware owner can change one file.
+- [ESP32-C6 actuator firmware](firmware/actuator/README.md) implements `GET /pump` and `PUT /pump` on Thread. The edge wire contract lives in [edge/src/actuator/adapter.ts](edge/src/actuator/adapter.ts).
 - A sensor without an `id` field is identified by its CoAP source address.
 - Sensor ingest has no CoAP-level authentication; it relies on Thread network security.
 - The daily cap uses the Pi's local day, so set the timezone on purpose.

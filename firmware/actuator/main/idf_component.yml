@@ -1,5 +1,6 @@
 ## IDF Component Manager Manifest File
 dependencies:
+  espressif/cjson: "1.7.19~2"
   espressif/esp_ot_cli_extension:
     version: "~2.0.0"
   idf:

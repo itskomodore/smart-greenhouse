@@ -32,7 +32,7 @@ calibration · safety model · swapping the actuator adapter · limitations · A
                                             │  SQLite (local)                              │    │
                                             └──────────────────────────────────────────────┼────┘
                                                                                            ▼
-                                                              Pump actuator (separate device, assumed API)
+                                                              ESP32-C6 pump actuator
                                                               own max_s timer, idempotent ids, boots OFF
 ```
 
@@ -95,7 +95,7 @@ to `dist/dashboard` and can be overridden with `DASHBOARD_DIR`.
 
 ### 3.3 Mock actuator
 
-The real pump driver is not needed for development. The mock speaks the assumed CoAP API and
+The real pump driver is not needed for development. The mock speaks the actuator CoAP API and
 keeps the same rules (same id returns the same reply, `exp` in the past is rejected, `max_s` is a
 hard timer).
 
@@ -379,9 +379,9 @@ they were stored with. Calibrate again after any probe swap or replacement.
 
 ## 7. Safety model
 
-The pump can flood or dry out a bed. The system is built so that no single failure starts it
-unsafely, and a stop always wins. Two layers apply: the edge (this service) decides, and the
-actuator (separate device, firmware owned by another team) enforces its own limits as a backstop.
+The pump can flood or dry out a bed. The edge decides when to irrigate and
+the [actuator firmware](../firmware/actuator/README.md) independently applies
+command expiry, duplicate handling, and a local runtime limit.
 
 ### 7.1 Edge-side limits
 
@@ -417,16 +417,13 @@ Shutdown and DB-down details:
 - **Known oddity:** the API reports this refusal as `409 daily_cap_reached`, because the public
   error list does not include a DB code. Check `/api/status` `db` to tell them apart.
 
-### 7.2 Actuator-side limits (assumed; the firmware must confirm)
-
-The actuator is a separate device, and the API in `docs/API.md` is an assumption until the firmware
-owner confirms it. The safety requirements on it are:
+### 7.2 Actuator-side limits
 
 | Rule | Requirement |
 |---|---|
 | Hard max run | `max_s` starts a local timer. The pump turns OFF when it elapses, with or without network |
 | Expiry | a command whose `exp` is in the past gets `4.08`, and nothing happens |
-| Idempotency | the same `id` returns the previous reply and never runs twice |
+| Idempotency | stored command IDs replay their previous reply across reset. Expired records can be reclaimed |
 | Boot state | OFF |
 | Fail-off hardware | recommended: a relay or driver that de-energises the pump on watchdog or power loss |
 
@@ -464,8 +461,8 @@ GPIO relay, an MQTT bridge):
    `commands.test.ts`) runs against the contract.
 5. Bench test with `pnpm mock-actuator` first. Then test an adverse run: `MOCK_NEVER_ACK=1` (the
    edge must retry idempotently) and `MOCK_DROP_RATE=0.5`.
-6. Before the first real run, verify with the firmware owner that the actuator enforces the
-   limits in section 7.2. Test by pulling power mid-run with the pump connected to a dummy load.
+6. Before the first real run, verify the limits in section 7.2 using the
+   [actuator bench checks](../firmware/actuator/README.md#bench-check).
 
 The edge does not care what the actuator is, only that it answers with the contract.
 
@@ -485,7 +482,7 @@ The edge does not care what the actuator is, only that it answers with the contr
 - **Outbox is unbounded.** Nothing consumes it yet (`CLOUD_ENABLED=false`), and the producer is not
   wired. Rows accumulate. Add a cap or retention before enabling the cloud.
 - **API error mapping.** A DB-down start refusal is reported as `409 daily_cap_reached` (section 7.1).
-- **Actuator API is assumed.** Confirm it with the firmware owner before a real run.
+- **Actuator CoAP has no application-level authentication.** Restrict network access to trusted hosts.
 - **Single pump, single probe.** There is no per-zone logic. One sensor drives one pump.
 - **ACTUATOR_HOST defaults to loopback.** Nothing listens there in production unless the mock is
   enabled. Set it explicitly when the driver is installed.

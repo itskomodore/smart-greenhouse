@@ -1,0 +1,11 @@
+menu "Actuator"
+
+    config ACTUATOR_SNTP_SERVER
+        string "SNTP server hostname or IP address"
+        default ""
+        help
+            Server used to synchronize time for pump command expiry.
+            Leave empty to disable SNTP. A local IPv6 server can be used
+            when the Thread network has no Internet access.
+
+endmenu
