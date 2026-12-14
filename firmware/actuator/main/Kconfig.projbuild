@@ -1,5 +1,13 @@
 menu "Actuator"
 
+    config ACTUATOR_PROVISION_THREAD_FROM_CONFIG
+        bool "Provision Thread from local build settings"
+        default n
+        help
+            On first boot, build the active dataset from the OpenThread
+            settings in sdkconfig. A saved active dataset takes precedence.
+            Keep the local sdkconfig and its firmware image private.
+
     config ACTUATOR_SNTP_SERVER
         string "SNTP server hostname or IP address"
         default ""

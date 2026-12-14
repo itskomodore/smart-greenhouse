@@ -109,10 +109,16 @@ void app_main(void)
     otError router_error = otThreadSetRouterEligible(instance, false);
     otError coap_error = pump_coap_start(instance);
     esp_err_t join_error = ESP_OK;
-    otOperationalDatasetTlvs dataset;
-    if (mode_error == OT_ERROR_NONE && router_error == OT_ERROR_NONE && coap_error == OT_ERROR_NONE &&
-        otDatasetGetActiveTlvs(instance, &dataset) == OT_ERROR_NONE) {
-        join_error = esp_openthread_auto_start(&dataset);
+    if (mode_error == OT_ERROR_NONE && router_error == OT_ERROR_NONE && coap_error == OT_ERROR_NONE) {
+        otOperationalDatasetTlvs dataset;
+        otError dataset_error = otDatasetGetActiveTlvs(instance, &dataset);
+        if (dataset_error == OT_ERROR_NONE) {
+            join_error = esp_openthread_auto_start(&dataset);
+#if CONFIG_ACTUATOR_PROVISION_THREAD_FROM_CONFIG
+        } else if (dataset_error == OT_ERROR_NOT_FOUND) {
+            join_error = esp_openthread_auto_start(NULL);
+#endif
+        }
     }
     esp_openthread_lock_release();
     ESP_ERROR_CHECK(mode_error == OT_ERROR_NONE ? ESP_OK : ESP_FAIL);
