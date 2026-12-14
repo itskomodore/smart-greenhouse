@@ -1,10 +1,3 @@
-idf_component_register(SRCS "esp_ot_sleepy_device.c" "psa_import_recover.c"
-                       PRIV_REQUIRES esp_event openthread nvs_flash mbedtls
+idf_component_register(SRCS "esp_ot_sleepy_device.c" "sht41.c" "analog_probe.c"
+                       PRIV_REQUIRES esp_event esp_timer openthread nvs_flash esp_driver_i2c esp_driver_gpio esp_adc
                        INCLUDE_DIRS ".")
-
-if(CONFIG_ESP_SLEEP_DEBUG)
-    idf_component_optional_requires(PRIVATE esp_timer)
-endif()
-
-# psa_import_recover.c: replace psa_import_key so a half-moved OpenThread key set can recover.
-target_link_libraries(${COMPONENT_LIB} INTERFACE "-Wl,--wrap=psa_import_key" "-Wl,-u,__wrap_psa_import_key")
