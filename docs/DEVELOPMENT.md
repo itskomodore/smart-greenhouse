@@ -9,7 +9,7 @@ Requirements: Node 20+ (CI target: current LTS), pnpm, Postgres 14+.
 ```bash
 createdb greenhouse
 cd edge && pnpm install
-cp .env.example .env          # set API_TOKEN (>= 16 chars) and DATABASE_URL
+cp .env.example .env          # set DATABASE_URL
 pnpm dev                      # builds dashboard, then starts CoAP :5683 and HTTP :8080
 ```
 
@@ -126,7 +126,7 @@ cd edge && for k in $(grep -hoE "^ +[A-Z][A-Z0-9_]+: " src/config/schema.ts src/
 
 **Add a migration.** Add `edge/src/db/migrations/00N_name.sql` (plain SQL, applied in order inside a transaction, recorded in `schema_migrations`). Never edit an applied migration. If you add a `Repo` method, implement it in `PgRepo` and `BufferedRepo` and `MemRepo` (`actuator/test-support.ts`).
 
-**Add an API endpoint.** Add the route in `api/app.ts`, a zod schema in `api/validation.ts`, write endpoints behind the bearer check, errors as `{error, message}`, and a test with `fastify.inject`. Update `API.md` and `edge/dashboard/src/types.ts`.
+**Add an API endpoint.** Add the route in `api/app.ts`, a Zod schema in `api/validation.ts`, and a test with `fastify.inject`. Apply the required session role and check the origin on writes. Return errors as `{error, message}`. Update `API.md` and `edge/dashboard/src/types.ts`.
 
 **Change the actuator protocol.** Edit `actuator/adapter.ts` only; update the mock in `coap/mock-actuator.ts` and the actuator section of `API.md`. Nothing else should know the path or payload.
 
@@ -166,5 +166,5 @@ pnpm tsx sensor-sim.ts --mode garbage --count 20                                
 | Dashboard shows "stale" | No reading within `stale_timeout_s`; check the simulator or sensor target. |
 | Pump never starts | Pump state `unknown` (actuator unreachable), sensor stale, inside `min_interval_s`, daily cap hit, or DB down. The decision reason is logged. |
 | Sensor target shows "interface not found" | No `wpan0` on this machine; set `THREAD_IFACE` or run the OTBR. |
-| `401` on writes | Token in the dashboard does not match `API_TOKEN`. |
-| `503 auth_not_configured` | `API_TOKEN` empty in the environment. |
+| `401 unauthorized` | Sign in again if the session expired or was revoked. |
+| `503 auth_unavailable` | Check PostgreSQL connectivity and migrations. |

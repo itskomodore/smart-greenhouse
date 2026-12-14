@@ -14,7 +14,8 @@ import {
   type Settings,
   type SseEvent,
 } from '../types.js';
-import { requireBearer } from './auth.js';
+import { createAuth } from './auth.js';
+import type { AuthStore } from '../db/auth-store.js';
 import { awaitCommandFinal, isTerminal } from './await-command.js';
 import { LruMap, TokenBucket } from './rate-limit.js';
 import { downsample } from './downsample.js';
@@ -51,8 +52,8 @@ export interface ApiOptions {
   repo: ApiRepo;
   controller: ApiController;
   bus: ApiBus;
-  /** API_TOKEN. Empty string disables write endpoints (503). */
-  apiToken: string;
+  authStore: AuthStore;
+  publicOrigin: string;
   /** Dashboard build directory (DASHBOARD_DIR). A missing directory is allowed. */
   dashboardDir: string;
   log?: Logger;
@@ -104,12 +105,8 @@ export async function createApi(opts: ApiOptions): Promise<Api> {
   const pumpSettingsMs = opts.pumpSettingsMs ?? 300;
   const dbReadMs = opts.dbReadMs ?? 1500;
   const maxStreamClients = opts.maxStreamClients ?? SSE_MAX_CLIENTS;
-  const requireAuth = requireBearer(opts.apiToken);
   /** Start requests: 5 burst, one token back every 2 s (5 per 10 s). `off` is never limited. */
   const startLimiter = new TokenBucket(5, 2000, now);
-  if (opts.apiToken.length === 0) {
-    log.warn('API_TOKEN is empty; write endpoints will answer 503');
-  }
 
   const tracker: Tracker = {
     pumpState: 'unknown',
@@ -213,13 +210,24 @@ export async function createApi(opts: ApiOptions): Promise<Api> {
   const app: FastifyInstance = Fastify({
     loggerInstance: log as FastifyBaseLogger,
     bodyLimit: 4096,
+    trustProxy: opts.publicOrigin.startsWith('https:') ? ['127.0.0.1', '::1'] : false,
   });
+  const auth = createAuth({
+    store: opts.authStore,
+    publicOrigin: opts.publicOrigin,
+    log: log.child({ part: 'auth' }),
+    now,
+    disconnect: (match) => sse.disconnect(match),
+  });
+  const requireViewer = auth.protect('viewer');
+  const requireOperator = auth.protect('operator', { write: true });
+  const requireAdmin = auth.protect('admin', { write: true });
 
   app.setErrorHandler((err, req, reply) => {
     const e = err as { statusCode?: number; message?: string };
     const status = typeof e.statusCode === 'number' && e.statusCode >= 400 ? e.statusCode : 500;
     if (status >= 500) {
-      log.error({ err: errorMessage(err), url: req.url }, 'request failed');
+      log.error({ status, route: req.routeOptions.url }, 'request failed');
       return reply.code(500).send(errorBody('internal_error', 'internal error'));
     }
     const code =
@@ -230,7 +238,8 @@ export async function createApi(opts: ApiOptions): Promise<Api> {
           : status === 404
             ? 'not_found'
             : 'bad_request';
-    return reply.code(status).send(errorBody(code, e.message ?? 'bad request'));
+    const sensitive = req.url.startsWith('/api/auth/') || req.url.startsWith('/api/users');
+    return reply.code(status).send(errorBody(code, sensitive ? 'invalid account request' : e.message ?? 'bad request'));
   });
 
   // Dashboard: static assets, then SPA fallback to index.html for client-side routes.
@@ -263,10 +272,11 @@ export async function createApi(opts: ApiOptions): Promise<Api> {
   // ───── health (no auth) ─────
 
   app.get('/healthz', async () => ({ ok: true }));
+  auth.register(app);
 
   // ───── read endpoints ─────
 
-  app.get('/api/latest', async () => {
+  app.get('/api/latest', { onRequest: requireViewer }, async () => {
     const [db, dbNodes] = await Promise.all([
       tryWithin(repo.latestReading(), dbReadMs),
       tryWithin(repo.nodeLastSeen(), dbReadMs),
@@ -276,7 +286,7 @@ export async function createApi(opts: ApiOptions): Promise<Api> {
     return { reading, age_s: reading ? ageSeconds(reading.ts) : null, nodes };
   });
 
-  app.get('/api/readings', async (req, reply) => {
+  app.get('/api/readings', { onRequest: requireViewer }, async (req, reply) => {
     const q = ReadingsQuerySchema.safeParse(req.query);
     if (!q.success) return reply.code(400).send(validationError(zodIssues(q.error)));
     const limit = q.data.limit ?? READINGS_DEFAULT_LIMIT;
@@ -299,7 +309,7 @@ export async function createApi(opts: ApiOptions): Promise<Api> {
     }
   });
 
-  app.get('/api/events', async (req, reply) => {
+  app.get('/api/events', { onRequest: requireViewer }, async (req, reply) => {
     const q = EventsQuerySchema.safeParse(req.query);
     if (!q.success) return reply.code(400).send(validationError(zodIssues(q.error)));
     try {
@@ -311,12 +321,12 @@ export async function createApi(opts: ApiOptions): Promise<Api> {
     }
   });
 
-  app.get('/api/irrigation/advice', async (_req, reply) => {
+  app.get('/api/irrigation/advice', { onRequest: requireViewer }, async (_req, reply) => {
     reply.header('Cache-Control', 'no-store');
     return opts.irrigationAdvice?.() ?? DISABLED_ADVICE;
   });
 
-  app.get('/api/status', async () => {
+  app.get('/api/status', { onRequest: requireViewer }, async () => {
     const [settings, alarms, dbNodes] = await Promise.all([
       settingsOrLastKnown(dbReadMs),
       currentAlarms(),
@@ -346,7 +356,7 @@ export async function createApi(opts: ApiOptions): Promise<Api> {
     };
   });
 
-  app.get('/api/settings', async (_req, reply) => {
+  app.get('/api/settings', { onRequest: requireViewer }, async (_req, reply) => {
     const r = await tryWithin(repo.getSettings(), dbReadMs);
     if (!r.ok) {
       log.error({ err: errorMessage(r.error) }, 'settings read failed');
@@ -358,20 +368,30 @@ export async function createApi(opts: ApiOptions): Promise<Api> {
 
   // ───── SSE ─────
 
-  app.get('/api/stream', async (_req, reply) => {
+  app.get('/api/stream', { onRequest: requireViewer }, async (req, reply) => {
     if (!sse.hasCapacity()) {
       return reply
         .code(503)
         .send(errorBody('too_many_clients', `at most ${maxStreamClients} stream clients`));
     }
+    const { user, tokenHash, expiresAt } = auth.session(req);
     reply.hijack();
-    sse.attach(reply.raw);
+    sse.attach(reply.raw, {
+      userId: user.id,
+      tokenHash,
+      expiresInMs: Math.max(0, expiresAt - now()),
+      expired: () => now() >= expiresAt,
+      revalidate: async () => {
+        const current = await auth.activeSession(tokenHash);
+        return current !== null && !current.user.must_change_password;
+      },
+    });
     return undefined;
   });
 
-  // ───── write endpoints (bearer token) ─────
+  // ───── write endpoints ─────
 
-  app.post('/api/pump', { onRequest: [requireAuth] }, async (req, reply) => {
+  app.post('/api/pump', { onRequest: requireOperator }, async (req, reply) => {
     const parsed = PumpBodySchema.safeParse(req.body);
     if (!parsed.success) return reply.code(400).send(validationError(zodIssues(parsed.error)));
     const body = parsed.data;
@@ -404,6 +424,8 @@ export async function createApi(opts: ApiOptions): Promise<Api> {
       request = body.id === undefined ? { cmd: 'on', duration_s } : { cmd: 'on', duration_s, id: body.id };
     }
 
+    const user_id = auth.session(req).user.id;
+    log.info({ user_id, cmd: request.cmd, command_id: request.id }, 'manual pump requested');
     const attempt = await tryWithin(controller.requestManual(request), pumpDeadlineMs);
     if (!attempt.ok) {
       if (isDeadlineError(attempt.error)) {
@@ -421,7 +443,7 @@ export async function createApi(opts: ApiOptions): Promise<Api> {
       const status = res.code === 'invalid_duration' ? 400 : 409;
       return reply.code(status).send(errorBody(res.code, res.message));
     }
-    log.info({ cmd: request.cmd, command_id: res.command.id, duplicate: res.duplicate }, 'pump command accepted');
+    log.info({ user_id, cmd: request.cmd, command_id: res.command.id, duplicate: res.duplicate }, 'pump command accepted');
 
     // Optional wait: observe only. The controller, retries and safety limits are not affected, and a
     // client disconnect (reply.raw close) just ends this observation.
@@ -442,7 +464,7 @@ export async function createApi(opts: ApiOptions): Promise<Api> {
     return reply.code(202).send({ command, duplicate: res.duplicate });
   });
 
-  app.put('/api/settings', { onRequest: [requireAuth] }, async (req, reply) => {
+  app.put('/api/settings', { onRequest: requireAdmin }, async (req, reply) => {
     const parsed = SettingsPatchSchema.safeParse(req.body);
     if (!parsed.success) return reply.code(400).send(validationError(zodIssues(parsed.error)));
     const patch = parsed.data;
@@ -466,7 +488,7 @@ export async function createApi(opts: ApiOptions): Promise<Api> {
 
   app.post<{ Params: { which: string } }>(
     '/api/calibrate/:which',
-    { onRequest: [requireAuth] },
+    { onRequest: requireAdmin },
     async (req, reply) => {
       const which = CalibrateParamSchema.safeParse(req.params.which);
       if (!which.success) {

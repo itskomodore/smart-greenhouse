@@ -9,7 +9,7 @@ import type { ManualResult } from './deps.js';
 import { SETTINGS_DEFAULTS, type Alarm, type Settings } from '../types.js';
 import {
   T0,
-  TEST_TOKEN,
+  roleHeader,
   authHeader,
   buildHarness,
   makeCommand,
@@ -62,7 +62,7 @@ describe('health and auth', () => {
 
   it('serves irrigation advice uncached, including when weather is disabled', async () => {
     const h = await harness();
-    const res = await api(h).app.inject({ method: 'GET', url: '/api/irrigation/advice' });
+    const res = await api(h).app.inject({ method: 'GET', url: '/api/irrigation/advice', headers: authHeader });
     expect(res.statusCode).toBe(200);
     expect(res.headers['cache-control']).toBe('no-store');
     expect(res.json()).toMatchObject({ mode: 'disabled', recommendation: 'threshold', defer_until: null });
@@ -73,27 +73,26 @@ describe('health and auth', () => {
     ['PUT', '/api/settings', { low_threshold: 25 }],
     ['POST', '/api/calibrate/dry', undefined],
     ['POST', '/api/calibrate/wet', undefined],
-  ] as const)('%s %s without a token is 401', async (method, url, payload) => {
+  ] as const)('%s %s without a session is 401', async (method, url, payload) => {
     const h = await harness();
     const res = await api(h).app.inject({ method, url, payload });
     expect(res.statusCode).toBe(401);
     expect(res.json()).toMatchObject({ error: 'unauthorized' });
-    expect(res.headers['www-authenticate']).toBe('Bearer');
   });
 
-  it('a wrong token is 401 and a malformed Authorization header is 401', async () => {
+  it('rejects invalid cookies and the legacy bearer token', async () => {
     const h = await harness();
     const wrong = await api(h).app.inject({
       method: 'POST',
       url: '/api/pump',
-      headers: { authorization: 'Bearer nope-nope-nope-nope' },
+      headers: { ...authHeader, cookie: '__Host-greenhouse_session=invalid' },
       payload: { cmd: 'off' },
     });
     expect(wrong.statusCode).toBe(401);
     const basic = await api(h).app.inject({
       method: 'POST',
       url: '/api/pump',
-      headers: { authorization: `Basic ${TEST_TOKEN}` },
+      headers: { authorization: 'Bearer legacy-test-token' },
       payload: { cmd: 'off' },
     });
     expect(basic.statusCode).toBe(401);
@@ -111,21 +110,26 @@ describe('health and auth', () => {
     expect(res.statusCode).toBe(401);
   });
 
-  it('write endpoints answer 503 when no API token is configured', async () => {
-    const h = await harness({ apiToken: '' });
+  it('write endpoints answer 503 when the account database is unavailable', async () => {
+    const h = await harness();
+    h.authStore.down = true;
     const res = await api(h).app.inject({
       method: 'POST',
       url: '/api/pump',
-      headers: { authorization: 'Bearer ' + TEST_TOKEN },
+      headers: authHeader,
       payload: { cmd: 'off' },
     });
     expect(res.statusCode).toBe(503);
-    expect(res.json()).toMatchObject({ error: 'auth_not_configured' });
+    expect(res.json()).toMatchObject({ error: 'auth_unavailable' });
   });
 
-  it('read endpoints need no token', async () => {
+  it('requires a session for greenhouse reads and permits viewers', async () => {
     const h = await harness();
-    const res = await api(h).app.inject({ method: 'GET', url: '/api/settings' });
+    for (const url of ['/api/latest', '/api/settings', '/api/stream', '/api/status']) {
+      const res = await api(h).app.inject({ method: 'GET', url });
+      expect(res.statusCode).toBe(401);
+    }
+    const res = await api(h).app.inject({ method: 'GET', url: '/api/settings', headers: roleHeader('viewer') });
     expect(res.statusCode).toBe(200);
   });
 });
@@ -284,7 +288,7 @@ describe('POST /api/pump', () => {
 describe('settings', () => {
   it('GET returns the full Settings object', async () => {
     const h = await harness();
-    const res = await api(h).app.inject({ method: 'GET', url: '/api/settings' });
+    const res = await api(h).app.inject({ method: 'GET', url: '/api/settings', headers: authHeader });
     expect(res.statusCode).toBe(200);
     expect(res.json()).toEqual(SETTINGS_DEFAULTS);
   });
@@ -303,7 +307,7 @@ describe('settings', () => {
     expect(put.statusCode).toBe(200);
     expect(put.json()).toMatchObject({ low_threshold: 25, high_threshold: 70, auto_enabled: false, max_run_s: 60 });
 
-    const get = await api(h).app.inject({ method: 'GET', url: '/api/settings' });
+    const get = await api(h).app.inject({ method: 'GET', url: '/api/settings', headers: authHeader });
     expect(get.json()).toEqual(put.json());
     expect(seen).toHaveLength(1);
     expect(seen[0]).toEqual(put.json());
@@ -453,7 +457,7 @@ describe('GET /api/latest', () => {
     const h = await harness();
     h.repo.rows.push(makeReading({ node_id: 'node-a', ts: new Date(T0 - 10_000).toISOString() }));
     h.repo.rows.push(makeReading({ node_id: 'node-b', ts: new Date(T0 - 3_000).toISOString(), soil_pct: 77 }));
-    const res = await api(h).app.inject({ method: 'GET', url: '/api/latest' });
+    const res = await api(h).app.inject({ method: 'GET', url: '/api/latest', headers: authHeader });
     expect(res.statusCode).toBe(200);
     const body = res.json();
     expect(body.reading).toMatchObject({ node_id: 'node-b', soil_pct: 77 });
@@ -463,7 +467,7 @@ describe('GET /api/latest', () => {
 
   it('reading null and age_s null when nothing has been received', async () => {
     const h = await harness();
-    const res = await api(h).app.inject({ method: 'GET', url: '/api/latest' });
+    const res = await api(h).app.inject({ method: 'GET', url: '/api/latest', headers: authHeader });
     expect(res.json()).toEqual({ reading: null, age_s: null, nodes: {} });
   });
 
@@ -472,7 +476,7 @@ describe('GET /api/latest', () => {
     h.repo.down = true;
     const r = makeReading({ node_id: 'bus-node', ts: new Date(T0 - 1_000).toISOString() });
     h.bus.emit('reading', r);
-    const res = await api(h).app.inject({ method: 'GET', url: '/api/latest' });
+    const res = await api(h).app.inject({ method: 'GET', url: '/api/latest', headers: authHeader });
     expect(res.statusCode).toBe(200);
     expect(res.json().reading).toMatchObject({ node_id: 'bus-node' });
     expect(res.json().nodes).toHaveProperty('bus-node');
@@ -498,7 +502,7 @@ describe('GET /api/readings', () => {
     h.repo.rows.push(makeReading({ ts: new Date(T0 - 2 * 86_400_000).toISOString() }));
     h.repo.rows.push(makeReading({ ts: new Date(T0 - 60_000).toISOString() }));
     h.repo.rows.push(makeReading({ ts: new Date(T0 - 120_000).toISOString() }));
-    const res = await api(h).app.inject({ method: 'GET', url: '/api/readings' });
+    const res = await api(h).app.inject({ method: 'GET', url: '/api/readings', headers: authHeader });
     const rows = res.json().readings as { ts: string }[];
     expect(rows).toHaveLength(2);
     expect(Date.parse(rows[0]!.ts)).toBeLessThan(Date.parse(rows[1]!.ts));
@@ -509,6 +513,7 @@ describe('GET /api/readings', () => {
     seed(h, 3000, 60_000); // 50 h of minute readings
     const res = await api(h).app.inject({
       method: 'GET',
+      headers: authHeader,
       url: `/api/readings?from=${encodeURIComponent(new Date(T0 - 3000 * 60_000).toISOString())}&to=${encodeURIComponent(new Date(T0).toISOString())}`,
     });
     expect(res.statusCode).toBe(200);
@@ -523,14 +528,14 @@ describe('GET /api/readings', () => {
   it('honours a smaller limit', async () => {
     const h = await harness();
     seed(h, 500, 60_000);
-    const res = await api(h).app.inject({ method: 'GET', url: '/api/readings?limit=50' });
+    const res = await api(h).app.inject({ method: 'GET', url: '/api/readings?limit=50', headers: authHeader });
     expect(res.json().readings.length).toBeLessThanOrEqual(50);
   });
 
   it('keeps rows as-is when they already fit', async () => {
     const h = await harness();
     seed(h, 20, 60_000);
-    const res = await api(h).app.inject({ method: 'GET', url: '/api/readings?limit=100' });
+    const res = await api(h).app.inject({ method: 'GET', url: '/api/readings?limit=100', headers: authHeader });
     expect(res.json().readings).toHaveLength(20);
   });
 
@@ -538,7 +543,7 @@ describe('GET /api/readings', () => {
     const h = await harness();
     seed(h, 10, 60_000, 'node-a');
     seed(h, 10, 60_000, 'node-b');
-    const res = await api(h).app.inject({ method: 'GET', url: '/api/readings?node_id=node-b' });
+    const res = await api(h).app.inject({ method: 'GET', url: '/api/readings?node_id=node-b', headers: authHeader });
     const rows = res.json().readings as { node_id: string }[];
     expect(rows).toHaveLength(10);
     expect(rows.every((r) => r.node_id === 'node-b')).toBe(true);
@@ -554,7 +559,7 @@ describe('GET /api/readings', () => {
     ['node_id with spaces', '/api/readings?node_id=a%20b', 'node_id'],
   ])('400 for %s', async (_name, url, field) => {
     const h = await harness();
-    const res = await api(h).app.inject({ method: 'GET', url });
+    const res = await api(h).app.inject({ method: 'GET', url, headers: authHeader });
     expect(res.statusCode).toBe(400);
     expect(res.json().fields).toHaveProperty(field);
   });
@@ -573,7 +578,7 @@ describe('GET /api/events', () => {
         result: 'completed',
       });
     }
-    const res = await api(h).app.inject({ method: 'GET', url: '/api/events?limit=2' });
+    const res = await api(h).app.inject({ method: 'GET', url: '/api/events?limit=2', headers: authHeader });
     expect(res.statusCode).toBe(200);
     const events = res.json().events as { id: number }[];
     expect(events.map((e) => e.id)).toEqual([3, 2]);
@@ -581,12 +586,12 @@ describe('GET /api/events', () => {
 
   it('defaults to 10 and rejects limit > 100', async () => {
     const h = await harness();
-    const ok = await api(h).app.inject({ method: 'GET', url: '/api/events' });
+    const ok = await api(h).app.inject({ method: 'GET', url: '/api/events', headers: authHeader });
     expect(ok.statusCode).toBe(200);
     expect(ok.json()).toEqual({ events: [] });
-    const bad = await api(h).app.inject({ method: 'GET', url: '/api/events?limit=101' });
+    const bad = await api(h).app.inject({ method: 'GET', url: '/api/events?limit=101', headers: authHeader });
     expect(bad.statusCode).toBe(400);
-    const zero = await api(h).app.inject({ method: 'GET', url: '/api/events?limit=0' });
+    const zero = await api(h).app.inject({ method: 'GET', url: '/api/events?limit=0', headers: authHeader });
     expect(zero.statusCode).toBe(400);
   });
 });
@@ -602,7 +607,7 @@ describe('GET /api/status', () => {
     h.controller.activeRun = { ackedAt: T0 - 10_000 };
     h.controller.dailyRuntimeSeconds = 120;
 
-    const res = await api(h).app.inject({ method: 'GET', url: '/api/status' });
+    const res = await api(h).app.inject({ method: 'GET', url: '/api/status', headers: authHeader });
     expect(res.statusCode).toBe(200);
     const body = res.json();
     expect(body.now).toBe(new Date(T0).toISOString());
@@ -624,7 +629,7 @@ describe('GET /api/status', () => {
     h.controller.pendingManual = queued;
     h.bus.emit('pump', { state: 'off' });
     h.clock.t = T0 + 5_000;
-    const res = await api(h).app.inject({ method: 'GET', url: '/api/status' });
+    const res = await api(h).app.inject({ method: 'GET', url: '/api/status', headers: authHeader });
     const body = res.json();
     expect(body.pump.state).toBe('off');
     // since = when the API first observed 'off' (bus event at T0), not the later status read
@@ -635,7 +640,7 @@ describe('GET /api/status', () => {
   it('db false when the repo reports down; alarms come from the repo', async () => {
     const h = await harness();
     h.repo.down = true;
-    const res = await api(h).app.inject({ method: 'GET', url: '/api/status' });
+    const res = await api(h).app.inject({ method: 'GET', url: '/api/status', headers: authHeader });
     expect(res.statusCode).toBe(200);
     expect(res.json().db).toBe(false);
   });
@@ -802,7 +807,7 @@ describe('per-node tracking is bounded', () => {
     for (let i = 0; i < 300; i++) {
       h.bus.emit('reading', makeReading({ node_id: `n-${i}`, ts: new Date(T0 - (300 - i) * 1000).toISOString() }));
     }
-    const res = await api(h).app.inject({ method: 'GET', url: '/api/latest' });
+    const res = await api(h).app.inject({ method: 'GET', url: '/api/latest', headers: authHeader });
     const nodes = Object.keys(res.json().nodes);
     expect(nodes.length).toBeLessThanOrEqual(256);
     expect(nodes).toContain('n-299');

@@ -40,7 +40,7 @@ export function loadConfig(source: NodeJS.ProcessEnv = process.env): Env & DbTim
 }
 
 /**
- * DB-only subset for CLIs (e.g. migrator) that must not require API_TOKEN etc.
+ * DB-only subset for CLIs that run without HTTP or dashboard configuration.
  */
 export function loadDbConfig(
   source: NodeJS.ProcessEnv = process.env,

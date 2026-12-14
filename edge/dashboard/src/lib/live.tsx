@@ -46,6 +46,7 @@ export function LiveProvider({ children }: { children: ReactNode }) {
   const [events, setEvents] = useState<IrrigationEvent[]>([]);
   const [alarms, setAlarms] = useState<Alarm[]>([]);
   const [pump, setPump] = useState<PumpView>(EMPTY_PUMP);
+  const mountedRef = useRef(false);
   const offsetRef = useRef(0);
   const pumpStateRef = useRef<PumpState | null>(null);
 
@@ -71,7 +72,7 @@ export function LiveProvider({ children }: { children: ReactNode }) {
   const refreshEvents = useCallback(async () => {
     try {
       const r = await api.events(10);
-      setEvents(r.events);
+      if (mountedRef.current) setEvents(r.events);
     } catch (err) {
       log.warn({ err: String(err) }, 'events refresh failed');
     }
@@ -79,7 +80,8 @@ export function LiveProvider({ children }: { children: ReactNode }) {
 
   const refreshSettings = useCallback(async () => {
     try {
-      setSettings(await api.settings());
+      const result = await api.settings();
+      if (mountedRef.current) setSettings(result);
     } catch (err) {
       log.warn({ err: String(err) }, 'settings refresh failed');
     }
@@ -93,6 +95,7 @@ export function LiveProvider({ children }: { children: ReactNode }) {
 
   useEffect(() => {
     let cancelled = false;
+    mountedRef.current = true;
     let es: EventSource | null = null;
     let retryTimer: ReturnType<typeof setTimeout> | null = null;
     let pollTimer: ReturnType<typeof setInterval> | null = null;
@@ -128,6 +131,7 @@ export function LiveProvider({ children }: { children: ReactNode }) {
     };
 
     const onEvent = (ev: SseEvent) => {
+      if (cancelled) return;
       markOk();
       switch (ev.type) {
         case 'reading':
@@ -177,6 +181,7 @@ export function LiveProvider({ children }: { children: ReactNode }) {
         });
       }
       src.onopen = () => {
+        if (cancelled) return;
         backoff = 1000;
         log.info({}, 'sse connected');
         setMode('live');
@@ -201,6 +206,7 @@ export function LiveProvider({ children }: { children: ReactNode }) {
 
     return () => {
       cancelled = true;
+      mountedRef.current = false;
       es?.close();
       if (retryTimer) clearTimeout(retryTimer);
       stopPoll();

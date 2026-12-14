@@ -8,7 +8,7 @@ import { useLive } from '../lib/live.js';
 import { log } from '../lib/log.js';
 
 interface Props {
-  token: string;
+  canWrite: boolean;
 }
 
 interface FieldDef {
@@ -39,7 +39,7 @@ const FIELDS: FieldDef[] = [
   { key: 'retention_days', label: 'Keep history', unit: 'days', kind: 'int', min: 1, max: 3650, group: 'Storage', help: 'Older readings are purged.' },
 ];
 
-export function SettingsForm({ token }: Props) {
+export function SettingsForm({ canWrite }: Props) {
   const { settings, applySettings, refreshSettings } = useLive();
   const [draft, setDraft] = useState<SettingsDraft | null>(null);
   const [busy, setBusy] = useState(false);
@@ -63,7 +63,6 @@ export function SettingsForm({ token }: Props) {
   const { errors, patch } = validateSettings(draft, settings);
   const hasErrors = Object.keys(errors).length > 0;
   const changed = patch !== null && Object.keys(patch).length > 0;
-  const canWrite = token.length > 0;
 
   const setField = (k: keyof SettingsDraft, v: string | boolean) => {
     dirtyRef.current = true;
@@ -86,14 +85,14 @@ export function SettingsForm({ token }: Props) {
     }
     setBusy(true);
     try {
-      const saved = await api.putSettings(token, patch);
+      const saved = await api.putSettings(patch);
       dirtyRef.current = false;
       applySettings(saved);
       setDraft(settingsToDraft(saved));
       setNotice({ kind: 'ok', text: `Saved ${Object.keys(patch).length} setting(s).` });
       log.info({ keys: Object.keys(patch) }, 'settings saved');
     } catch (err) {
-      if (err instanceof ApiError && err.status === 401) setServerErr('Token rejected (401). Check the API token.');
+      if (err instanceof ApiError && err.status === 401) setServerErr('Session expired. Sign in again.');
       else if (err instanceof ApiError && err.status === 400) setServerErr(`Rejected by edge: ${err.message}`);
       else setServerErr(err instanceof Error ? err.message : 'Save failed');
       log.warn({ err: String(err) }, 'settings save failed');
@@ -115,7 +114,7 @@ export function SettingsForm({ token }: Props) {
   return (
     <form className="card settings" onSubmit={onSubmit} noValidate aria-labelledby="settings-title">
       <h2 id="settings-title">Settings</h2>
-      {!canWrite && <p className="hint">Enter the API token on the Dashboard tab to save changes.</p>}
+      {!canWrite && <p className="hint">Your account cannot change settings.</p>}
 
       {groups.map((g) => (
         <fieldset key={g} className="fs">

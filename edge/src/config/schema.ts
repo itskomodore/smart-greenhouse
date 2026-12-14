@@ -8,15 +8,16 @@ import { z } from 'zod';
 const bool = z.enum(['true', 'false', '1', '0']).transform((v) => v === 'true' || v === '1');
 const coordinate = (min: number, max: number) =>
   z.string().trim().min(1).pipe(z.coerce.number().finite().min(min).max(max)).optional();
+const LOOPBACK = ['127.0.0.1', 'localhost', '::1', '[::1]'];
 
 export const EnvSchema = z.object({
   NODE_ENV: z.enum(['development', 'production', 'test']).default('production'),
   LOG_LEVEL: z.enum(['trace', 'debug', 'info', 'warn', 'error']).default('info'),
 
-  // HTTP / dashboard. Default loopback; install script sets LAN iface IP. Never 0.0.0.0 by default.
+  // HTTP / dashboard. Caddy serves LAN HTTPS and forwards to this loopback listener.
   HTTP_HOST: z.string().default('127.0.0.1'),
   HTTP_PORT: z.coerce.number().int().default(8080),
-  API_TOKEN: z.string().min(16, 'API_TOKEN must be >=16 chars'), // required, no default
+  PUBLIC_ORIGIN: z.string().default('http://localhost:8080'),
   DASHBOARD_DIR: z.string().default('dist/dashboard')
     .transform((dir) => dir === '../dashboard/dist' ? 'dist/dashboard' : dir),
 
@@ -48,6 +49,21 @@ export const EnvSchema = z.object({
   WEATHER_LONGITUDE: coordinate(-180, 180),
   CLOUD_ENABLED: bool.default('false'),
 }).superRefine((e, ctx) => {
+  if (!LOOPBACK.includes(e.HTTP_HOST)) {
+    ctx.addIssue({ code: 'custom', path: ['HTTP_HOST'], message: 'HTTP_HOST must be a loopback address' });
+  }
+  try {
+    const origin = new URL(e.PUBLIC_ORIGIN);
+    const localHttp = e.NODE_ENV !== 'production' && origin.protocol === 'http:' &&
+      LOOPBACK.includes(origin.hostname) && Number(origin.port || '80') === e.HTTP_PORT;
+    if (origin.origin !== e.PUBLIC_ORIGIN || (origin.protocol !== 'https:' && !localHttp)) throw new Error();
+  } catch {
+    ctx.addIssue({
+      code: 'custom',
+      path: ['PUBLIC_ORIGIN'],
+      message: 'Use an HTTPS origin without a path, or the matching HTTP loopback origin in development',
+    });
+  }
   if (e.SOIL_DRY_RAW === e.SOIL_WET_RAW) {
     ctx.addIssue({ code: 'custom', message: 'SOIL_DRY_RAW must differ from SOIL_WET_RAW' });
   }

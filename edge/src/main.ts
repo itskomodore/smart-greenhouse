@@ -23,6 +23,7 @@ import { ConfigError, bootSettingsDefaults, loadConfig } from './config/index.js
 import { Controller } from './controller/loop.js';
 import { createCoapIngestServer, type CoapIngestServer } from './coap/server.js';
 import { BufferedRepo } from './db/buffered-repo.js';
+import { createAuthStore } from './db/auth-store.js';
 import { migrate } from './db/migrate.js';
 import { PgRepo } from './db/pg-repo.js';
 import { createPool } from './db/pool.js';
@@ -149,6 +150,7 @@ async function main(): Promise<void> {
 
   // ───── repo stack ─────
   const settingsDefaults = bootSettingsDefaults(cfg);
+  const authStore = createAuthStore(pool);
   const buffered = new BufferedRepo(new PgRepo(pool, { settingsDefaults }), {
     maxBuffer: cfg.DB_BUFFER_MAX,
     bus,
@@ -217,7 +219,8 @@ async function main(): Promise<void> {
       repo: apiRepo,
       controller,
       bus,
-      apiToken: cfg.API_TOKEN,
+      authStore,
+      publicOrigin: cfg.PUBLIC_ORIGIN,
       dashboardDir: resolve(process.cwd(), cfg.DASHBOARD_DIR),
       network: () => getNetworkInfo(cfg.COAP_PORT, cfg.THREAD_IFACE),
       irrigationAdvice: rainAdvisor ? () => rainAdvisor.read(Date.now()) : undefined,
@@ -258,6 +261,20 @@ async function main(): Promise<void> {
 
   // ───── background jobs ─────
   retention = startRetentionJob({ repo: buffered, log: createLogger('db.retention') });
+  let pruningSessions = false;
+  const purgeSessions = async (): Promise<void> => {
+    if (pruningSessions) return;
+    pruningSessions = true;
+    try {
+      await authStore.purgeExpiredSessions();
+    } catch {
+      log.warn('expired session cleanup failed');
+    } finally {
+      pruningSessions = false;
+    }
+  };
+  void purgeSessions();
+  timers.push(setInterval(() => void purgeSessions(), 60 * 60_000));
   if (rainAdvisor && weatherArchive && cfg.WEATHER_LATITUDE !== undefined && cfg.WEATHER_LONGITUDE !== undefined) {
     forecastJob = startForecastJob({
       latitude: cfg.WEATHER_LATITUDE,

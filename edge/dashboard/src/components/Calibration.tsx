@@ -6,7 +6,7 @@ import { ageSeconds } from './Cards.js';
 import { log } from '../lib/log.js';
 
 interface Props {
-  token: string;
+  canWrite: boolean;
 }
 
 /** Server rejects captures older than this (docs/API.md). */
@@ -17,7 +17,7 @@ const REFUSAL_TEXT: Record<string, string> = {
   dry_equals_wet: 'Dry and wet values would be identical. Recalibrate with a clear difference.',
 };
 
-export function Calibration({ token }: Props) {
+export function Calibration({ canWrite }: Props) {
   const { latest, settings, serverNow, refreshSettings } = useLive();
   useTick(1000);
   const [busy, setBusy] = useState<'dry' | 'wet' | null>(null);
@@ -25,13 +25,12 @@ export function Calibration({ token }: Props) {
 
   const ageS = latest ? ageSeconds(latest, serverNow()) : null;
   const fresh = ageS !== null && ageS < MAX_CAPTURE_AGE_S;
-  const canWrite = token.length > 0;
 
   const capture = async (which: 'dry' | 'wet') => {
     setBusy(which);
     setResult(null);
     try {
-      const r = await api.calibrate(token, which);
+      const r = await api.calibrate(which);
       await refreshSettings();
       setResult({
         kind: 'ok',
@@ -42,7 +41,7 @@ export function Calibration({ token }: Props) {
       let text = err instanceof Error ? err.message : 'Capture failed';
       if (err instanceof ApiError) {
         if (err.status === 409) text = `Refused (${err.code}): ${REFUSAL_TEXT[err.code] ?? err.message}`;
-        else if (err.status === 401) text = 'Token rejected (401). Check the API token.';
+        else if (err.status === 401) text = 'Session expired. Sign in again.';
       }
       setResult({ kind: 'error', text });
       log.warn({ which, err: String(err) }, 'calibration capture failed');
@@ -85,7 +84,7 @@ export function Calibration({ token }: Props) {
           {busy === 'wet' ? 'Capturing…' : 'Capture WET'}
         </button>
       </div>
-      {!canWrite && <p className="hint">Enter the API token on the Dashboard tab to capture.</p>}
+      {!canWrite && <p className="hint">Your account cannot capture calibration values.</p>}
       {result && (
         <p className={result.kind === 'ok' ? 'ok' : 'error'} role={result.kind === 'ok' ? 'status' : 'alert'}>
           {result.text}

@@ -11,7 +11,7 @@ User=greenhouse
 Group=greenhouse
 WorkingDirectory=/opt/greenhouse/edge
 # Root-owned, 0600. systemd reads it as root before dropping privileges.
-# install.sh writes it; it holds API_TOKEN and DATABASE_URL (secrets). Never commit it.
+# install.sh writes it; it holds DATABASE_URL (secret). Never commit it.
 EnvironmentFile=/etc/greenhouse/edge.env
 Environment=NODE_OPTIONS=--max-old-space-size=160
 ExecStart=/usr/bin/node dist/main.js

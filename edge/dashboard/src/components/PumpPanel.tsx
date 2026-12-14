@@ -9,7 +9,7 @@ import { commandResult, pumpGate } from '../lib/pumpState.js';
 import type { PumpCmd, PumpResult } from '../lib/pumpState.js';
 
 interface Props {
-  token: string;
+  canWrite: boolean;
 }
 
 type PumpBody = { cmd: 'on'; duration_s: number } | { cmd: 'off' };
@@ -68,7 +68,7 @@ function Spinner() {
   return <span className="spinner" aria-hidden="true" />;
 }
 
-export function PumpPanel({ token }: Props) {
+export function PumpPanel({ canWrite }: Props) {
   const { pump, settings, status, applyCommand } = useLive();
   useTick(1000);
   const [duration, setDuration] = useState('30');
@@ -79,7 +79,6 @@ export function PumpPanel({ token }: Props) {
   const maxRun = settings?.max_run_s ?? null;
   const dailyUsed = status?.daily_runtime_s ?? null;
   const dailyMax = settings?.daily_max_s ?? null;
-  const canWrite = token.length > 0;
   const stateLabel = pump.state === 'on' ? 'ON' : pump.state === 'off' ? 'OFF' : 'UNKNOWN';
   const gate = pumpGate({
     canWrite,
@@ -95,7 +94,7 @@ export function PumpPanel({ token }: Props) {
     setOutcome(null);
     setPending(null);
     try {
-      const r = await api.pump(token, body, id, { waitMs: 4000, timeoutMs: 8000 });
+      const r = await api.pump(body, id, { waitMs: 4000, timeoutMs: 8000 });
       applyCommand(r.command, r.pump);
       setOutcome({
         kind: 'result',
@@ -128,7 +127,7 @@ export function PumpPanel({ token }: Props) {
       } else if (err instanceof ApiError && err.status === 429) {
         setOutcome({ kind: 'error', message: 'Too many requests (rate limited). Wait a moment, then try again.' });
       } else if (err instanceof ApiError && err.status === 401) {
-        setOutcome({ kind: 'error', message: 'Token rejected (401). Check the API token.' });
+        setOutcome({ kind: 'error', message: 'Session expired. Sign in again.' });
       } else if (err instanceof ApiError && err.status === 400) {
         setOutcome({ kind: 'error', message: `Invalid request: ${err.message}` });
       } else {
@@ -224,7 +223,7 @@ export function PumpPanel({ token }: Props) {
       <p className="live-status" role="status" aria-live="polite">
         {statusText}
       </p>
-      {!canWrite && <p className="hint">Enter the API token above to control the pump.</p>}
+      {!canWrite && <p className="hint">Your account cannot control the pump.</p>}
 
       {outcome?.kind === 'result' && (
         <p className={`result result-${outcome.result.tone}`} role="status">

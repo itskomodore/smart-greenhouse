@@ -6,7 +6,7 @@
 # What it does (idempotent: re-run after `git pull` to upgrade):
 #   1. apt: ca-certificates, curl, gnupg, openssl, iproute2, postgresql (NodeSource Node LTS)
 #   2. pnpm via corepack
-#   3. system user `greenhouse`, /etc/greenhouse/edge.env (0600, root) with generated API_TOKEN
+#   3. system user `greenhouse`, /etc/greenhouse/edge.env (0600, root)
 #   4. postgres role + database `greenhouse` with a generated password (never printed)
 #   5. builds edge and its integrated dashboard from this checkout as the invoking user
 #   6. stages a runtime tree under /opt/greenhouse (edge/dist, migrations, prod deps)
@@ -69,10 +69,8 @@ is_ipv4() {
 }
 
 if [[ -n "$HTTP_HOST_ARG" ]]; then
-  is_ipv4 "$HTTP_HOST_ARG" || die "--http-host must be an IPv4 address of this Pi's LAN interface"
-  if [[ "$HTTP_HOST_ARG" == "0.0.0.0" ]]; then
-    warn "--http-host 0.0.0.0 binds the API on EVERY interface, including any Thread/WAN side. Use the LAN IP unless you have a firewall in front."
-  fi
+  is_ipv4 "$HTTP_HOST_ARG" || die "--http-host must be the Pi's LAN IPv4 address"
+  [[ "$HTTP_HOST_ARG" != 0.* && "$HTTP_HOST_ARG" != 127.* ]] || die "--http-host must be a non-loopback LAN IPv4 address"
 fi
 if [[ -n "$ACTUATOR_HOST_ARG" ]]; then
   is_ipv4 "$ACTUATOR_HOST_ARG" || die "--actuator-host must be an IPv4 address"
@@ -147,8 +145,13 @@ detect_lan_ip() {
 
 log "step 1/7: apt packages"
 export DEBIAN_FRONTEND=noninteractive
+caddy_preinstalled=0
+if dpkg-query -W -f='${Status}' caddy 2>/dev/null | grep -q 'install ok installed'; then caddy_preinstalled=1; fi
 apt-get update -qq
-apt-get install -y -qq ca-certificates curl gnupg openssl iproute2 util-linux postgresql postgresql-client
+apt-get install -y -qq ca-certificates curl gnupg openssl iproute2 util-linux postgresql postgresql-client caddy
+# Debian may start its stock service on package installation. Only disable it when
+# this run installed it; an existing operator-managed Caddy service is untouched.
+if (( ! caddy_preinstalled )); then systemctl disable --now caddy >/dev/null; fi
 
 # ───────────── 2. Node LTS (NodeSource) and pnpm (corepack) ─────────────
 
@@ -210,28 +213,27 @@ env_default RULES_TICK_MS 1000
 env_default RETENTION_DAYS 90
 env_default CLOUD_ENABLED false
 
-# API_TOKEN: keep an existing valid one (rotation is a documented manual step), else generate.
-existing_token="$(env_get API_TOKEN)"
-if [[ ${#existing_token} -lt 16 ]]; then
-  env_set API_TOKEN "$(openssl rand -hex 32)"
-  log "generated API_TOKEN (stored in $ENV_FILE, root-only)"
-else
-  log "kept existing API_TOKEN (see docs/README.md for rotation)"
-fi
-
-# HTTP_HOST: flag wins, then existing value, then detected LAN IPv4. Never 0.0.0.0 by default.
-if [[ -n "$HTTP_HOST_ARG" ]]; then
-  env_set HTTP_HOST "$HTTP_HOST_ARG"
-elif [[ -z "$(env_get HTTP_HOST)" || "$(env_get HTTP_HOST)" == "127.0.0.1" ]]; then
-  lan_ip="$(detect_lan_ip)"
-  if [[ -z "$lan_ip" ]]; then
-    die "could not detect a LAN IPv4 address; re-run with --http-host <ip> (the API cannot be reached on loopback from other devices)"
+# --http-host selects the HTTPS address, not the edge listener. Preserve a prior LAN
+# listener on upgrade until the reverse proxy configuration has been validated.
+lan_ip="$HTTP_HOST_ARG"
+if [[ -z "$lan_ip" ]]; then
+  prior_origin="$(env_get PUBLIC_ORIGIN)"
+  prior_host="$(env_get HTTP_HOST)"
+  if [[ "$prior_origin" =~ ^https://([0-9.]+)$ ]]; then
+    prior_host="${BASH_REMATCH[1]}"
   fi
-  env_set HTTP_HOST "$lan_ip"
-  log "HTTP_HOST set to detected LAN address $lan_ip (override with --http-host)"
+  if is_ipv4 "$prior_host" && [[ "$prior_host" != 0.* && "$prior_host" != 127.* ]]; then
+    lan_ip="$prior_host"
+  else
+    lan_ip="$(detect_lan_ip)"
+  fi
 fi
-if [[ "$(env_get HTTP_HOST)" == "0.0.0.0" ]] && [[ -z "$HTTP_HOST_ARG" ]]; then
-  die "HTTP_HOST is 0.0.0.0 in $ENV_FILE without an explicit --http-host; refusing to bind every interface"
+[[ -n "$lan_ip" ]] || die "could not detect a LAN IPv4 address; re-run with --http-host <ip>"
+if ! ip -o -4 addr show | awk -v selected="$lan_ip" '
+  { split($4, address, "/"); if (address[1] == selected) found = 1 }
+  END { exit !found }
+'; then
+  die "HTTPS address is not assigned to this Pi; re-run with --http-host <ip>"
 fi
 
 # ACTUATOR_HOST: loopback is the default and points at nothing real unless a mock/adapter listens there.
@@ -277,6 +279,50 @@ run_as_build pnpm --dir "$REPO_ROOT/edge" build
 [[ -f "$REPO_ROOT/edge/dist/main.js" ]] || die "edge build did not produce dist/main.js"
 [[ -f "$REPO_ROOT/edge/dist/dashboard/index.html" ]] || die "dashboard build did not produce dist/index.html"
 
+# Separate Caddy unit and configuration: do not change the distribution's Caddyfile
+# or service. Check the proxy before stopping the existing edge service.
+install -d -m 0755 /etc/greenhouse-caddy
+install -d -m 0750 -o caddy -g caddy /var/lib/greenhouse-caddy
+# Refuse a port conflict before migrating an existing LAN listener to loopback.
+if ! systemctl is-active --quiet greenhouse-caddy && [[ -n "$(ss -H -ltn 'sport = :443')" ]]; then
+  die "TCP port 443 is already in use; free it before enabling greenhouse-caddy"
+fi
+http_port="$(env_get HTTP_PORT)"
+[[ "$http_port" =~ ^[0-9]+$ ]] && (( http_port >= 1 && http_port <= 65535 )) || die "invalid HTTP_PORT"
+cat > /etc/greenhouse-caddy/Caddyfile <<EOF
+{
+  admin off
+  auto_https disable_redirects
+  skip_install_trust
+}
+https://${lan_ip} {
+  bind ${lan_ip}
+  tls internal
+  reverse_proxy 127.0.0.1:${http_port}
+}
+EOF
+runuser -u caddy -- env XDG_DATA_HOME=/var/lib/greenhouse-caddy XDG_CONFIG_HOME=/var/lib/greenhouse-caddy \
+  caddy validate --config /etc/greenhouse-caddy/Caddyfile --adapter caddyfile >/dev/null
+cat > /etc/systemd/system/greenhouse-caddy.service <<'EOF'
+[Unit]
+Description=Greenhouse HTTPS reverse proxy
+After=network-online.target greenhouse-edge.service
+Wants=network-online.target
+
+[Service]
+User=caddy
+Group=caddy
+Environment=XDG_DATA_HOME=/var/lib/greenhouse-caddy
+Environment=XDG_CONFIG_HOME=/var/lib/greenhouse-caddy
+ExecStart=/usr/bin/caddy run --config /etc/greenhouse-caddy/Caddyfile --adapter caddyfile
+Restart=on-failure
+AmbientCapabilities=CAP_NET_BIND_SERVICE
+CapabilityBoundingSet=CAP_NET_BIND_SERVICE
+NoNewPrivileges=true
+
+[Install]
+WantedBy=multi-user.target
+EOF
 # ───────────── 6. stage runtime tree ─────────────
 
 log "step 6/7: stage runtime under $APP_ROOT"
@@ -313,6 +359,9 @@ log "step 7/7: migrations, units, start"
   node dist/db/migrate.js
 )
 
+env_set PUBLIC_ORIGIN "https://${lan_ip}"
+env_set HTTP_HOST 127.0.0.1
+
 install -m 0644 "$SCRIPT_DIR/greenhouse-edge.service" "/etc/systemd/system/$SERVICE.service"
 install -m 0644 "$SCRIPT_DIR/greenhouse-mock-actuator.service" "/etc/systemd/system/$MOCK_SERVICE.service"
 install -d -m 0755 /etc/systemd/journald.conf.d
@@ -329,19 +378,20 @@ fi
 
 systemctl enable "$SERVICE" >/dev/null
 systemctl restart "$SERVICE"
+systemctl enable greenhouse-caddy >/dev/null
+systemctl restart greenhouse-caddy
 
-http_host="$(env_get HTTP_HOST)"
-http_port="$(env_get HTTP_PORT)"
 healthy=0
 for _ in $(seq 1 20); do
-  if curl -fsS --max-time 2 "http://${http_host}:${http_port}/healthz" >/dev/null 2>&1; then
+  if curl -fsS --max-time 2 --cacert /var/lib/greenhouse-caddy/caddy/pki/authorities/local/root.crt \
+    "https://${lan_ip}/healthz" >/dev/null 2>&1; then
     healthy=1
     break
   fi
   sleep 1
 done
 if (( healthy )); then
-  log "service healthy at http://${http_host}:${http_port}/ (dashboard) and /healthz"
+  log "service healthy at https://${lan_ip}/ (dashboard) and /healthz"
 else
   warn "health check did not pass within 20 s. Inspect: journalctl -u $SERVICE -n 100 -o cat"
   exit 1
@@ -353,15 +403,16 @@ tz="$(timedatectl show -p Timezone --value 2>/dev/null || true)"
 cat <<EOF
 
 [install] done.
-  env file        : $ENV_FILE  (root, 0600; contains API_TOKEN and DATABASE_URL)
-  show token once : sudo grep '^API_TOKEN=' $ENV_FILE
-  API / dashboard : http://${http_host}:${http_port}/
+  env file        : $ENV_FILE  (root, 0600; contains DATABASE_URL)
+  API / dashboard : https://${lan_ip}/
+  CA certificate  : /var/lib/greenhouse-caddy/caddy/pki/authorities/local/root.crt
+  create admin    : sudo sh -c 'set -a; . /etc/greenhouse/edge.env; cd /opt/greenhouse/edge; node dist/db/manage-users.js bootstrap'
   CoAP ingest     : UDP $(env_get COAP_PORT) on [$(env_get COAP_HOST)] (sensor nodes use the Pi's Thread address)
   timezone        : ${tz:-unknown} (daily irrigation cap uses this LOCAL day; check: timedatectl)
                     change: sudo timedatectl set-timezone <Area/City>, then: sudo systemctl restart $SERVICE
 
 Firewall (examples, NOT applied; adjust interface names and LAN CIDR):
-  sudo ufw allow from 192.168.1.0/24 to any port $(env_get HTTP_PORT) proto tcp   # dashboard/API, LAN only
+  sudo ufw allow from 192.168.1.0/24 to any port 443 proto tcp   # dashboard/API, LAN only
   sudo ufw allow in on wpan0 to any port $(env_get COAP_PORT) proto udp           # sensor CoAP, Thread side only
   sudo ufw default deny incoming   # only if you have checked SSH access first
 

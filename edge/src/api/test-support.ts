@@ -2,7 +2,7 @@
  * Test doubles for the HTTP API: an in-memory repo, a scripted controller and a harness that wires
  * them to createApi(). Excluded from the production build (tsconfig.build.json).
  */
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { createBus, type TypedBus } from '../bus.js';
 import { createLogger } from '../log.js';
 import {
@@ -16,9 +16,77 @@ import {
 } from '../types.js';
 import { createApi, type Api, type ApiOptions } from './app.js';
 import type { ApiController, ApiRepo, ManualRequest, ManualResult } from './deps.js';
+import type { AuthStore, Role, Session, User } from '../db/auth-store.js';
 
-export const TEST_TOKEN = 'test-token-0123456789abcdef';
+export const TEST_ORIGIN = 'https://greenhouse.test';
 export const T0 = Date.parse('2026-11-08T12:00:00.000Z');
+
+export const roleHeader = (role: Role) => ({
+  cookie: `__Host-greenhouse_session=${role[0]!.repeat(43)}`,
+  origin: TEST_ORIGIN,
+});
+export const authHeader = roleHeader('admin');
+
+function roleSession(role: Role): [string, Session] {
+  const token = role[0]!.repeat(43);
+  return [createHash('sha256').update(token).digest('hex'), {
+    user: { id: randomUUID(), username: role, role, disabled: false, must_change_password: false },
+    expiresAt: T0 + 8 * 60 * 60_000,
+  }];
+}
+
+export class FakeAuthStore implements AuthStore {
+  readonly sessions = new Map((['viewer', 'operator', 'admin'] as const).map(roleSession));
+  readonly credentials = new Map<string, { user: User; passwordHash: string }>();
+  down = false;
+
+  async getSession(token: string): Promise<Session | null> {
+    if (this.down) throw new Error('test auth database unavailable');
+    return this.sessions.get(token) ?? null;
+  }
+  async findCredentials(account: string) { return this.credentials.get(account) ?? null; }
+  async createSession(id: string, hash: string, token: string, expiresAt: number) {
+    const credentials = [...this.credentials.values()].find(({ user }) => user.id === id);
+    if (!credentials || credentials.passwordHash !== hash || credentials.user.disabled) return false;
+    this.sessions.set(token, { user: credentials.user, expiresAt });
+    return true;
+  }
+  async revokeSession(token: string) { this.sessions.delete(token); }
+  async listUsers() { return [...this.credentials.values()].map(({ user }) => user); }
+  async createUser(username: string, role: Role, passwordHash: string) {
+    const user = { id: randomUUID(), username, role, disabled: false, must_change_password: true };
+    this.credentials.set(username, { user, passwordHash });
+    return user;
+  }
+  async updateUser(id: string, patch: { role?: Role; disabled?: boolean }) {
+    const credentials = [...this.credentials.values()].find(({ user }) => user.id === id);
+    if (!credentials) return null;
+    Object.assign(credentials.user, patch);
+    for (const [token, session] of this.sessions) if (session.user.id === id) this.sessions.delete(token);
+    return credentials.user;
+  }
+  async resetPassword(id: string, hash: string) {
+    const user = await this.updateUser(id, {});
+    if (!user) return null;
+    this.credentials.set(user.username, { user, passwordHash: hash });
+    user.must_change_password = true;
+    return user;
+  }
+  async changePassword(id: string, before: string, after: string) {
+    const credentials = [...this.credentials.values()].find(({ user }) => user.id === id);
+    if (credentials?.passwordHash !== before) return false;
+    const user = await this.resetPassword(id, after);
+    if (!user) return false;
+    user.must_change_password = false;
+    return true;
+  }
+  async bootstrapAdmin(account: string, hash: string) {
+    const user = await this.createUser(account, 'admin', hash);
+    user.must_change_password = false;
+    return user;
+  }
+  async purgeExpiredSessions() {}
+}
 
 export function makeReading(over: Partial<Reading> = {}): Reading {
   return {
@@ -157,20 +225,23 @@ export interface Harness {
   controller: FakeController;
   bus: TypedBus;
   clock: { t: number };
+  authStore: FakeAuthStore;
 }
 
 export async function buildHarness(
-  over: Partial<Pick<ApiOptions, 'apiToken' | 'dashboardDir' | 'heartbeatMs' | 'maxStreamClients' | 'pumpDeadlineMs' | 'pumpSettingsMs' | 'dbReadMs'>> = {},
+  over: Partial<Pick<ApiOptions, 'dashboardDir' | 'heartbeatMs' | 'maxStreamClients' | 'pumpDeadlineMs' | 'pumpSettingsMs' | 'dbReadMs'>> = {},
 ): Promise<Harness> {
   const repo = new FakeRepo();
   const controller = new FakeController();
   const bus = createBus();
   const clock = { t: T0 };
+  const authStore = new FakeAuthStore();
   const api = await createApi({
     repo,
     controller,
     bus,
-    apiToken: over.apiToken ?? TEST_TOKEN,
+    authStore,
+    publicOrigin: TEST_ORIGIN,
     dashboardDir: over.dashboardDir ?? '/nonexistent-dashboard-dir',
     log: createLogger('api-test', 'silent'),
     now: () => clock.t,
@@ -181,7 +252,5 @@ export async function buildHarness(
     ...(over.pumpSettingsMs !== undefined ? { pumpSettingsMs: over.pumpSettingsMs } : {}),
     ...(over.dbReadMs !== undefined ? { dbReadMs: over.dbReadMs } : {}),
   });
-  return { api, repo, controller, bus, clock };
+  return { api, repo, controller, bus, clock, authStore };
 }
-
-export const authHeader = { authorization: `Bearer ${TEST_TOKEN}` } as const;

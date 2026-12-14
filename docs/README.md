@@ -91,11 +91,11 @@ Use a real password in anything you share. The integration test reads `DATABASE_
 ```sh
 cd edge
 pnpm install
-cp .env.example .env            # then set API_TOKEN (>= 16 chars) and DATABASE_URL
+cp .env.example .env            # then set NODE_ENV=development and DATABASE_URL
 pnpm dev                        # builds dashboard, runs migrations, starts CoAP :5683 and HTTP :8080
 ```
 
-Generate a token with `openssl rand -hex 32`. The `.env` file is gitignored.
+Create the first administrator with `pnpm exec tsx src/db/manage-users.ts bootstrap` after setting `DATABASE_URL` in the CLI environment. Passwords are prompted without echo. The `.env` file is gitignored.
 
 Open the dashboard at `http://localhost:8080`. While edge is running, `cd edge && pnpm build:dashboard`
 rebuilds the UI. Reload the page to see changes. Run `pnpm typecheck && pnpm test` from `edge/`
@@ -145,8 +145,7 @@ git clone <repo> ~/smart-greenhouse && cd ~/smart-greenhouse
 sudo ./deploy/install.sh --http-host 192.168.1.50 --actuator-host 192.168.1.60
 ```
 
-- `--http-host`: the Pi's LAN IPv4. If omitted, the installer detects it from the default route.
-  The API never binds `0.0.0.0` unless you pass that value explicitly.
+- `--http-host`: the Pi's LAN IPv4 for HTTPS. If omitted, the installer preserves the previous HTTPS origin or detects the address from the default route. Edge listens only on loopback.
 - `--actuator-host`: the pump driver's address. Without it, `ACTUATOR_HOST` stays `127.0.0.1`,
   where nothing listens, so pump commands fail safely.
 - `--with-mock-actuator`: installs and starts a FAKE pump on loopback. Never use it with a real
@@ -160,8 +159,25 @@ dependencies), migrations, the systemd units, the journald drop-in, then enable,
 start and a `/healthz` check.
 
 It is idempotent. Re-run it after `git pull` to upgrade. It refuses to run as a non-root user. It
-never prints a secret. The API token and DB password appear only in `/etc/greenhouse/edge.env`.
+never prints a secret. The DB password is stored in `/etc/greenhouse/edge.env`.
 The installer adds missing keys and migrates the old dashboard path to the integrated build. It preserves custom dashboard paths and existing credentials.
+
+### HTTPS and first administrator
+
+The installer runs an isolated `greenhouse-caddy` service with its own configuration and internal
+CA. It does not modify an existing Caddy configuration; port 443 must be available. Edge binds
+`127.0.0.1` and `PUBLIC_ORIGIN` is the exact HTTPS address printed by the installer. If the Pi's
+address changes, rerun the installer with `--http-host` and use that address in the browser.
+An upgrade moves a previous LAN HTTP listener to loopback after validating the proxy configuration.
+
+Copy `/var/lib/greenhouse-caddy/caddy/pki/authorities/local/root.crt` to each trusted client using
+a secure channel, then install it as a trusted CA using that device's OS/browser instructions.
+Open `https://<pi-lan-ip>/`; the certificate must match that address. Keep the CA private key on
+the Pi and never distribute it. Initial installation and package upgrades require Internet access;
+existing HTTPS, authentication, monitoring, and irrigation work without Internet access.
+
+Create the initial administrator from the Pi console using the bootstrap command in section 5.6,
+then sign in. Use a unique password of 15–128 characters. The CLI prompts without echo.
 
 ### 4.1 Layout on the Pi
 
@@ -169,7 +185,7 @@ The installer adds missing keys and migrates the old dashboard path to the integ
 |---|---|---|---|
 | `/opt/greenhouse/edge` | root | 0755 | `dist/`, `node_modules/` (prod), `package.json`, lockfile |
 | `/opt/greenhouse/edge/dist/dashboard` | root | 0755 | dashboard build, served by edge by default |
-| `/etc/greenhouse/edge.env` | root | 0600 | every edge setting, `API_TOKEN`, `DATABASE_URL` (secrets) |
+| `/etc/greenhouse/edge.env` | root | 0600 | every edge setting, `DATABASE_URL` (secret) |
 | `/etc/systemd/system/greenhouse-edge.service` | root | 0644 | the unit |
 | `/etc/systemd/journald.conf.d/greenhouse.conf` | root | 0644 | journal caps |
 
@@ -227,17 +243,13 @@ in `/etc/default/ufw` (`IPV6=yes`), or the CoAP rule will not match.
 
 ## 5. Ops runbook
 
-Replace `pi` with the Pi's address. `TOKEN` is needed for writes only; never paste it into shared
-logs or chat.
+Run health checks on the Pi. API data requires a signed-in session; use the dashboard over HTTPS.
 
 ### 5.1 Status
 
 ```sh
 systemctl status greenhouse-edge postgresql --no-pager
-curl -s http://pi:8080/healthz                          # {"ok":true}
-curl -s http://pi:8080/api/status | jq .                # pump, nodes (stale?), alarms, db, daily_runtime_s
-curl -s http://pi:8080/api/latest | jq .                # newest reading and age
-curl -s 'http://pi:8080/api/events?limit=10' | jq .     # recent irrigation decisions with reasons
+curl -s http://127.0.0.1:8080/healthz                          # {"ok":true}
 ```
 
 Health signals to watch: `db: false` in `/api/status` (DB down, starts refused); `nodes.*.stale: true`
@@ -268,7 +280,7 @@ sudo systemctl stop greenhouse-edge        # same OFF on the way down
 ```
 
 After a restart the pump is UNKNOWN until the controller queries it. Confirm with
-`curl -s http://pi:8080/api/status`. The pump state should move to `off`.
+the dashboard. The pump state should move to `off`.
 
 ### 5.4 Backup and restore
 
@@ -302,21 +314,19 @@ sudo systemctl start greenhouse-edge
   produces roughly 17,000 rows a day. Plan the DB disk accordingly, and check
   `SELECT pg_size_pretty(pg_database_size('greenhouse'));`.
 
-### 5.6 Token rotation
+### 5.6 Account recovery
 
-`API_TOKEN` is the only credential for writes. Rotate it when a device is lost or shared. The
-dashboard keeps the token in `localStorage`, so each browser must re-enter it.
+On the Pi, use the root console to create the first administrator or reset a user's password:
 
 ```sh
-NEW="$(openssl rand -hex 32)"
-sudo sed -i "s/^API_TOKEN=.*/API_TOKEN=${NEW}/" /etc/greenhouse/edge.env
-unset NEW
-sudo systemctl restart greenhouse-edge     # pump goes OFF on the way down
+sudo sh -c 'set -a; . /etc/greenhouse/edge.env; cd /opt/greenhouse/edge; node dist/db/manage-users.js bootstrap'
+sudo sh -c 'set -a; . /etc/greenhouse/edge.env; cd /opt/greenhouse/edge; node dist/db/manage-users.js reset'
 ```
 
-The old token is rejected immediately after the restart. Re-enter the new one in each dashboard
-session. Confirm with `curl -s -o /dev/null -w '%{http_code}\n' -X POST http://pi:8080/api/pump`
-(expect `401` without a token).
+The CLI prompts for username and password; passwords are not echoed or passed in arguments.
+Bootstrap succeeds only when no active admin exists. Reset passwords are temporary and must be
+changed at the next sign-in. Administrators can manage viewer, operator, and admin accounts in
+the dashboard.
 
 ### 5.7 Upgrade and rollback
 
@@ -342,7 +352,7 @@ old commit and re-run the installer. To roll back the schema, restore the pre-up
 | pump `unknown` for long | actuator unreachable or unconfirmed OFF | check the actuator; the OFF is re-sent with backoff up to 60 s |
 | commands `failed` `refused: sensor stale` | no reading within `stale_timeout_s` | check sensor power and Thread route |
 | `409 daily_cap_reached` on a manual start | daily budget used, or DB down (see limitations) | check `daily_runtime_s` in `/api/status` |
-| dashboard reachable but writes give `401` | token mismatch | re-enter token; confirm `API_TOKEN` in the env file |
+| dashboard requests sign-in | session expired or account disabled | sign in again or ask an administrator |
 
 ---
 
@@ -361,15 +371,8 @@ Procedure:
 3. **Wet point.** Put the probe in tap water up to the sensor's marked line (never past the
    electronics). Wait about 30 s until stable. Press the **WET** capture button.
 4. Check the result. The probe in air should show `soil_pct` near 0, and in water near 100. Check
-   the saved values with `curl -s http://pi:8080/api/settings | jq '{soil_dry_raw,soil_wet_raw}'`.
+   the saved values in the dashboard.
 5. Put the probe in its final position in the bed and confirm `soil_pct` is plausible.
-
-Equivalent API calls (bearer token required):
-
-```sh
-curl -s -X POST -H "Authorization: Bearer $TOKEN" http://pi:8080/api/calibrate/dry
-curl -s -X POST -H "Authorization: Bearer $TOKEN" http://pi:8080/api/calibrate/wet
-```
 
 Errors: `409 dry_equals_wet` if the two captures give the same raw value (repeat with a clearer
 difference). `409 no_recent_reading` if the last reading is over 60 s old.

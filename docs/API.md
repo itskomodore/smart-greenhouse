@@ -3,11 +3,13 @@
 Supervisor-owned. Source of truth for api-agent, ui-agent, test-agent, sim.
 
 ## Auth
-- Read endpoints: open on LAN (bind via `HTTP_HOST`).
-- Write endpoints (`POST/PUT`): `Authorization: Bearer <API_TOKEN>`. Compare constant-time. Missing/bad → `401`.
-- Token from env only. Dashboard asks user for token once, stores in `localStorage`.
+- `/healthz` is public. API data and SSE require a signed-in session. The browser receives an HTTP-only session cookie at login.
+- Viewers read data. Operators also control the pump. Admins also change settings, calibrate sensors, and manage users. Temporary passwords must be changed before accessing greenhouse data or controls.
+- State-changing requests require an `Origin` matching `PUBLIC_ORIGIN` exactly. Deployed installations use HTTPS with Caddy and an internal CA; local development uses `http://localhost:8080` on loopback.
+- `POST /api/auth/login` accepts `{ username, password }` and returns `{ user }` with a session cookie. `GET /api/auth/session` returns `{ user }` for an active session. `POST /api/auth/logout` ends the current session. `POST /api/auth/password` accepts `{ current_password, new_password }` and ends all sessions for the account.
+- Admins list accounts with `GET /api/users` and create them with `POST /api/users` using `{ username, role, password }`. `PATCH /api/users/:id` accepts `{ role?, disabled? }`. `POST /api/users/:id/password` accepts `{ password }` for a temporary reset.
 - Errors: ALWAYS `{ "error": "<code>", "message": "<human>" }` (`409` pump refusals use `error` = refusal code, e.g. `daily_cap_reached`; `400` validation adds `"fields": { "<setting>": "<msg>" }`). Calibrate `409` codes: `no_recent_reading` (latest raw older than 60 s), `dry_equals_wet`.
-- Other codes: `400 validation_error`, `401 unauthorized`, `503` with `error` in `db_unavailable | controller_busy | controller_unavailable | too_many_clients | auth_not_configured`. HTTP liveness: `GET /healthz`. `/api/readings` buckets (per-node avg) to ≤ ~1000 points over the newest 5000 rows.
+- Account errors include `401 unauthorized`, `403 forbidden`, `403 invalid_origin`, `403 password_change_required`, `409 account_conflict`, `429 rate_limited`, and `503 auth_unavailable`. Other `503` codes include `db_unavailable | controller_busy | controller_unavailable | too_many_clients`. `/api/readings` buckets to about 1000 points over the newest 5000 rows.
 - `/api/status` carries no reading values; clients take values from `/api/latest` and SSE `reading`.
 
 ## CoAP (sensor ingest) — UDP `COAP_PORT`

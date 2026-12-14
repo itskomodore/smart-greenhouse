@@ -8,7 +8,7 @@ A battery-powered ESP32-C6 sensor node reports over Thread every 5 minutes. An *
  ESP32-C6 sensor ──CoAP/Thread──▶ OTBR (Pi) ──▶ ┌─────────── edge (Node.js) ───────────┐
  {"t","rh","light","soil"}                      │ CoAP ingest → Postgres               │
                                                 │ rules engine → command manager ──────┼─CoAP─▶ ESP32 actuator ─▶ pump
- Browser (LAN) ◀── HTTP + SSE ──────────────────┤ Fastify API + dashboard (static)     │
+ Browser (LAN) ◀── HTTPS + SSE ──────────────────┤ Fastify API + dashboard (static)     │
                                                 └──────────────────────────────────────┘
 ```
 
@@ -33,7 +33,7 @@ Needs Node 20+, pnpm, and a local Postgres.
 createdb greenhouse
 
 # edge/.env
-#   API_TOKEN=dev-token-at-least-16-chars
+#   NODE_ENV=development
 #   DATABASE_URL=postgres://localhost:5432/greenhouse
 
 cd edge && pnpm install && pnpm dev            # builds dashboard; CoAP :5683, HTTP :8080, migrations run at boot
@@ -43,7 +43,7 @@ cd sim && pnpm install && pnpm tsx sensor-sim.ts --host 127.0.0.1 --port 5683 --
 
 Open the dashboard at `http://localhost:8080`. While edge is running, use `cd edge && pnpm build:dashboard` to rebuild dashboard assets, then reload the page.
 
-Paste the same `API_TOKEN` into the dashboard's token bar to enable the pump and settings controls.
+Create the first administrator with `cd edge && pnpm exec tsx src/db/manage-users.ts bootstrap`, then sign in. Set `DATABASE_URL` in the CLI environment.
 
 ## Tests
 
@@ -60,7 +60,7 @@ The scenarios in `edge/test/scenarios/` cover: malformed or out-of-range payload
 sudo ./deploy/install.sh --http-host <pi-lan-ip> --actuator-host <actuator-ip>
 ```
 
-Installs Node, pnpm and Postgres, creates the database and a generated `API_TOKEN` in `/etc/greenhouse/edge.env`, builds and stages the app under `/opt/greenhouse`, and starts the `greenhouse-edge` systemd service. It is safe to re-run to upgrade. The firewall and timezone are not changed; the script prints examples. Details, runbook, backup and rollback are in [docs/README.md](docs/README.md).
+Installs Node, pnpm, Postgres and Caddy, creates the database, builds and stages the app under `/opt/greenhouse`, and starts the edge and HTTPS services. Trust the local CA and create an administrator as described in the deployment guide. It is safe to re-run to upgrade. The firewall and timezone are not changed; the script prints examples. Details, runbook, backup and rollback are in [docs/README.md](docs/README.md).
 
 ### Update a deployed Pi
 
@@ -77,7 +77,7 @@ The installer stops the service first (which sends a pump OFF), rebuilds edge an
 - Back up before an upgrade that adds a migration (`pg_dump greenhouse > backup.sql`). Migrations only go forward.
 - Edits to `/etc/greenhouse/edge.env` survive upgrades. A new setting you have not added to that file uses its default.
 - Roll back with `git checkout <old-commit>` and re-run the installer. If the older release built the dashboard separately, restore its installer default `DASHBOARD_DIR=/opt/greenhouse/dashboard/dist` before running the older installer. Restore the dump to roll back the schema too.
-- Never commit `edge/.env`; it holds the API token (it is git-ignored, but check `git status`).
+- Never commit `edge/.env`; it holds database credentials (it is git-ignored, but check `git status`).
 
 ## How it behaves
 
@@ -92,7 +92,7 @@ The installer stops the service first (which sends a pump OFF), rebuilds edge an
   - implausible soil jumps are ignored and logged;
   - the pump-off path does not depend on the database.
 - **Dashboard:** live cards, 1 h / 24 h / 7 d charts, pump panel with ON (duration) and OFF, last 10 irrigation events, settings, calibration, and an alarm banner. Dark mode and mobile-friendly.
-- **API:** Fastify with Server-Sent Events. Writes need `Authorization: Bearer <API_TOKEN>`. It binds to `127.0.0.1` unless configured, and `install.sh` sets the LAN address. See [docs/API.md](docs/API.md).
+- **API:** Fastify with Server-Sent Events. Sign-in uses individual accounts and session cookies. Edge listens on loopback behind Caddy HTTPS for LAN access. See [docs/API.md](docs/API.md).
 
 ## Assumptions and known limitations
 

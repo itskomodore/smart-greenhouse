@@ -4,7 +4,7 @@
  */
 import { afterEach, describe, expect, it } from 'vitest';
 import type { Harness } from './test-support.js';
-import { buildHarness, makeCommand, makeReading, T0 } from './test-support.js';
+import { authHeader, buildHarness, makeCommand, makeReading, roleHeader, T0 } from './test-support.js';
 import { SETTINGS_DEFAULTS } from '../types.js';
 
 const open: Harness[] = [];
@@ -29,9 +29,9 @@ interface Stream {
   close(): void;
 }
 
-async function connect(base: string): Promise<Stream> {
+async function connect(base: string, headers = authHeader): Promise<Stream> {
   const ac = new AbortController();
-  const res = await fetch(`${base}/api/stream`, { signal: ac.signal, headers: { accept: 'text/event-stream' } });
+  const res = await fetch(`${base}/api/stream`, { signal: ac.signal, headers: { ...headers, accept: 'text/event-stream' } });
   const decoder = new TextDecoder();
   let buf = '';
   const reader = res.body?.getReader();
@@ -75,7 +75,7 @@ describe('GET /api/stream', () => {
     try {
       expect(s.status).toBe(200);
       expect(s.contentType).toContain('text/event-stream');
-      expect(s.cacheControl).toContain('no-cache');
+      expect(s.cacheControl).toContain('no-store');
       const text = await s.waitFor((t) => t.includes('event: alarms'));
       const firstEvent = text.indexOf('event: ');
       expect(text.slice(firstEvent).startsWith('event: pump\n')).toBe(true);
@@ -129,6 +129,38 @@ describe('GET /api/stream', () => {
     }
   });
 
+  it('disconnects only the logged-out session and accepts a viewer stream', async () => {
+    const { h, base } = await start();
+    const viewer = await connect(base, roleHeader('viewer'));
+    const admin = await connect(base, authHeader);
+    try {
+      await viewer.waitFor((text) => text.includes('event: alarms'));
+      await admin.waitFor((text) => text.includes('event: alarms'));
+      expect(h.api.streamClients()).toBe(2);
+      const logout = await h.api.app.inject({ method: 'POST', url: '/api/auth/logout', headers: authHeader });
+      expect(logout.statusCode).toBe(200);
+      expect(h.api.streamClients()).toBe(1);
+      await expect(admin.waitFor((text) => text.includes('event: reading'))).rejects.toThrow('stream ended');
+      h.bus.emit('reading', makeReading());
+      await viewer.waitFor((text) => text.includes('event: reading'));
+    } finally {
+      viewer.close();
+      admin.close();
+    }
+  });
+
+  it('disconnects on database failure at the next session check', async () => {
+    const { h, base } = await start({ heartbeatMs: 20 });
+    const stream = await connect(base);
+    try {
+      await stream.waitFor((text) => text.includes('event: alarms'));
+      h.authStore.down = true;
+      await eventually(() => h.api.streamClients() === 0);
+    } finally {
+      stream.close();
+    }
+  });
+
   it('refuses the client beyond the cap with 503', async () => {
     const { h, base } = await start({ maxStreamClients: 2 });
     const a = await connect(base);
@@ -138,7 +170,7 @@ describe('GET /api/stream', () => {
       await b.waitFor((t) => t.includes('event: alarms'));
       expect(h.api.streamClients()).toBe(2);
 
-      const res = await fetch(`${base}/api/stream`, { headers: { accept: 'text/event-stream' } });
+      const res = await fetch(`${base}/api/stream`, { headers: { ...authHeader, accept: 'text/event-stream' } });
       expect(res.status).toBe(503);
       expect(await res.json()).toMatchObject({ error: 'too_many_clients' });
     } finally {

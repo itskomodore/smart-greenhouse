@@ -20,10 +20,19 @@ export interface SseHub {
   /** False when the client cap is reached (caller answers 503). */
   hasCapacity(): boolean;
   /** Takes over a raw response: writes headers, the snapshot, then live events. */
-  attach(raw: ServerResponse): void;
+  attach(raw: ServerResponse, access: StreamAccess): void;
+  disconnect(match: { userId: string } | { tokenHash: string }): void;
   size(): number;
   /** Ends every stream and unsubscribes from the bus. */
   close(): void;
+}
+
+interface StreamAccess {
+  userId: string;
+  tokenHash: string;
+  expiresInMs: number;
+  expired(): boolean;
+  revalidate(): Promise<boolean>;
 }
 
 interface Client {
@@ -32,11 +41,14 @@ interface Client {
   ready: boolean;
   queue: SseEvent[];
   heartbeat: NodeJS.Timeout;
+  expiry: NodeJS.Timeout;
+  access: StreamAccess;
+  checking: boolean;
 }
 
 export const SSE_HEADERS = {
   'Content-Type': 'text/event-stream; charset=utf-8',
-  'Cache-Control': 'no-cache, no-transform',
+  'Cache-Control': 'no-store, no-transform',
   Connection: 'keep-alive',
   'X-Accel-Buffering': 'no',
 } as const;
@@ -60,7 +72,8 @@ export function createSseHub(opts: SseHubOptions): SseHub {
   for (const t of SSE_TOPICS) subscribe(t);
 
   function write(c: Client, chunk: string): void {
-    if (c.raw.destroyed || c.raw.writableEnded) {
+    if (!clients.has(c)) return;
+    if (c.access.expired() || c.raw.destroyed || c.raw.writableEnded) {
       drop(c);
       return;
     }
@@ -77,6 +90,7 @@ export function createSseHub(opts: SseHubOptions): SseHub {
   }
 
   function deliver(c: Client, ev: SseEvent): void {
+    if (c.access.expired()) { drop(c); return; }
     if (!c.ready) c.queue.push(ev);
     else write(c, formatSse(ev));
   }
@@ -84,6 +98,7 @@ export function createSseHub(opts: SseHubOptions): SseHub {
   function drop(c: Client): void {
     if (!clients.delete(c)) return;
     clearInterval(c.heartbeat);
+    clearTimeout(c.expiry);
     c.queue = [];
     if (!c.raw.writableEnded) {
       try {
@@ -94,20 +109,37 @@ export function createSseHub(opts: SseHubOptions): SseHub {
     }
   }
 
+  async function heartbeat(c: Client): Promise<void> {
+    if (c.checking) return;
+    c.checking = true;
+    try {
+      if (c.access.expired() || !(await c.access.revalidate())) drop(c);
+      else write(c, ': heartbeat\n\n');
+    } catch {
+      drop(c);
+    } finally {
+      c.checking = false;
+    }
+  }
+
   return {
     hasCapacity: () => clients.size < opts.maxClients,
 
     size: () => clients.size,
 
-    attach(raw: ServerResponse): void {
+    attach(raw: ServerResponse, access: StreamAccess): void {
       raw.writeHead(200, { ...SSE_HEADERS });
       const client: Client = {
         raw,
         ready: false,
         queue: [],
-        heartbeat: setInterval(() => write(client, ': heartbeat\n\n'), opts.heartbeatMs),
+        heartbeat: setInterval(() => void heartbeat(client), opts.heartbeatMs),
+        expiry: setTimeout(() => drop(client), access.expiresInMs),
+        access,
+        checking: false,
       };
       client.heartbeat.unref();
+      client.expiry.unref();
       clients.add(client);
       raw.on('close', () => drop(client));
       raw.on('error', () => drop(client));
@@ -133,6 +165,12 @@ export function createSseHub(opts: SseHubOptions): SseHub {
         .catch((err: unknown) => {
           opts.log.error({ err: err instanceof Error ? err.message : String(err) }, 'sse write failed');
         });
+    },
+
+    disconnect(match): void {
+      for (const c of clients) {
+        if ('userId' in match ? c.access.userId === match.userId : c.access.tokenHash === match.tokenHash) drop(c);
+      }
     },
 
     close(): void {

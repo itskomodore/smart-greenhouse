@@ -4,7 +4,7 @@ Status: Accepted
 
 ## Context
 The dashboard needs a one-way live feed: readings, pump state, irrigation events, alarms and
-settings. Commands go the other way, but they are plain HTTP `POST`/`PUT` calls with a bearer token.
+settings. Browser commands use `POST`/`PUT` on the same origin with a session cookie.
 
 ## Decision
 Use `GET /api/stream` (SSE, `text/event-stream`) for server-to-client events, with a 15 s heartbeat
