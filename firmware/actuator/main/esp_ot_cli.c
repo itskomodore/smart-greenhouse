@@ -58,6 +58,20 @@ static void on_time_synced(struct timeval *tv)
     ESP_LOGI(TAG, "Actuator clock synchronized");
 }
 
+static void start_time_sync(void *arg, esp_event_base_t base, int32_t id, void *data)
+{
+    esp_netif_t *netif = esp_openthread_get_netif();
+    esp_err_t error = netif ? esp_netif_set_default_netif(netif) : ESP_ERR_INVALID_STATE;
+    if (error == ESP_OK) {
+        error = esp_netif_sntp_start();
+    }
+    if (error == ESP_OK) {
+        ESP_LOGI(TAG, "SNTP started on Thread for %s", CONFIG_ACTUATOR_SNTP_SERVER);
+    } else {
+        ESP_LOGE(TAG, "Could not start Thread SNTP: %s", esp_err_to_name(error));
+    }
+}
+
 void app_main(void)
 {
     // Used eventfds:
@@ -76,6 +90,16 @@ void app_main(void)
     ESP_ERROR_CHECK(esp_netif_init());
 #endif
     ESP_ERROR_CHECK(esp_vfs_eventfd_register(&eventfd_config));
+
+    if (CONFIG_ACTUATOR_SNTP_SERVER[0] != '\0') {
+        esp_sntp_config_t sntp = ESP_NETIF_SNTP_DEFAULT_CONFIG(CONFIG_ACTUATOR_SNTP_SERVER);
+        sntp.sync_cb = on_time_synced;
+        sntp.wait_for_sync = false;
+        sntp.start = false;
+        ESP_ERROR_CHECK(esp_netif_sntp_init(&sntp));
+        ESP_ERROR_CHECK(esp_event_handler_register(OPENTHREAD_EVENT, OPENTHREAD_EVENT_ATTACHED,
+                                                   start_time_sync, NULL));
+    }
 
 #if CONFIG_OPENTHREAD_CLI
     ot_console_start();
@@ -126,12 +150,6 @@ void app_main(void)
     ESP_ERROR_CHECK(coap_error == OT_ERROR_NONE ? ESP_OK : ESP_FAIL);
     ESP_ERROR_CHECK(join_error);
 
-    if (CONFIG_ACTUATOR_SNTP_SERVER[0] != '\0') {
-        esp_sntp_config_t sntp = ESP_NETIF_SNTP_DEFAULT_CONFIG(CONFIG_ACTUATOR_SNTP_SERVER);
-        sntp.sync_cb = on_time_synced;
-        sntp.wait_for_sync = false;
-        ESP_ERROR_CHECK(esp_netif_sntp_init(&sntp));
-    }
 #if CONFIG_OPENTHREAD_CLI_ESP_EXTENSION
     esp_cli_custom_command_init();
 #endif
