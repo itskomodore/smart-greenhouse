@@ -6,6 +6,8 @@ import { z } from 'zod';
  * Supervisor-owned contract. Loader (loadConfig, src/config/index.ts) is owned by db-agent.
  */
 const bool = z.enum(['true', 'false', '1', '0']).transform((v) => v === 'true' || v === '1');
+const coordinate = (min: number, max: number) =>
+  z.string().trim().min(1).pipe(z.coerce.number().finite().min(min).max(max)).optional();
 
 export const EnvSchema = z.object({
   NODE_ENV: z.enum(['development', 'production', 'test']).default('production'),
@@ -40,7 +42,21 @@ export const EnvSchema = z.object({
   // Loop
   RULES_TICK_MS: z.coerce.number().int().default(1000),
   RETENTION_DAYS: z.coerce.number().int().default(90),
+  WEATHER_MODE: z.enum(['disabled', 'observe', 'enabled']).default('disabled'),
+  WEATHER_LATITUDE: coordinate(-90, 90),
+  WEATHER_LONGITUDE: coordinate(-180, 180),
   CLOUD_ENABLED: bool.default('false'),
-}).refine((e) => e.SOIL_DRY_RAW !== e.SOIL_WET_RAW, { message: 'SOIL_DRY_RAW must differ from SOIL_WET_RAW' });
+}).superRefine((e, ctx) => {
+  if (e.SOIL_DRY_RAW === e.SOIL_WET_RAW) {
+    ctx.addIssue({ code: 'custom', message: 'SOIL_DRY_RAW must differ from SOIL_WET_RAW' });
+  }
+  if (e.WEATHER_MODE !== 'disabled' && (e.WEATHER_LATITUDE === undefined || e.WEATHER_LONGITUDE === undefined)) {
+    ctx.addIssue({
+      code: 'custom',
+      path: ['WEATHER_MODE'],
+      message: 'observe and enabled require WEATHER_LATITUDE and WEATHER_LONGITUDE',
+    });
+  }
+});
 
 export type Env = z.infer<typeof EnvSchema>;

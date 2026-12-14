@@ -40,6 +40,20 @@ Default last 24 h, `limit` default 1000, max 5000. Ascending `ts`. Server downsa
 ### GET /api/events?limit=10
 → `{ "events": IrrigationEvent[] }` newest first (max 100).
 
+### GET /api/irrigation/advice
+
+Returns the Pi's cached advice. The endpoint is read-only and sends `Cache-Control: no-store`.
+
+```
+{ "mode": "disabled|observe|enabled",
+  "forecast_status": "disabled|unavailable|fresh|stale",
+  "forecast_fetched_at": iso|null,
+  "recommendation": "threshold|defer",
+  "reason": str, "defer_until": iso|null, "evaluated_at": iso|null }
+```
+
+In `observe` mode, a `defer` recommendation shows what the weather rule would do while automatic irrigation follows the threshold rules. In `enabled` mode, the controller can defer an otherwise eligible automatic start until `defer_until`. The controller rechecks eligibility on each tick.
+
 ### GET /api/status
 ```
 { "now": iso, "uptime_s": n,

@@ -1,6 +1,7 @@
 import type {
   CalibrateResult,
   IrrigationEvent,
+  IrrigationAdvice,
   Latest,
   PumpAccepted,
   Reading,
@@ -90,6 +91,7 @@ async function request<T>(path: string, init: RequestOpts = {}): Promise<T> {
 
 export const api = {
   status: () => request<Status>('/api/status'),
+  irrigationAdvice: () => request<IrrigationAdvice>('/api/irrigation/advice', { timeoutMs: 8000 }),
   latest: () => request<Latest>('/api/latest'),
   readings: (q: { from: string; to: string; limit?: number; node_id?: string }) => {
     const p = new URLSearchParams({ from: q.from, to: q.to, limit: String(q.limit ?? 1000) });

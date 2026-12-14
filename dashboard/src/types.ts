@@ -78,6 +78,17 @@ export interface Settings {
   retention_days: number;
 }
 
+/** GET /api/irrigation/advice */
+export interface IrrigationAdvice {
+  mode: 'disabled' | 'observe' | 'enabled';
+  forecast_status: 'disabled' | 'unavailable' | 'fresh' | 'stale';
+  forecast_fetched_at: string | null;
+  recommendation: 'threshold' | 'defer';
+  reason: string;
+  defer_until: string | null;
+  evaluated_at: string | null;
+}
+
 /** GET /api/status */
 export interface NodeStatus {
   last_seen: string;

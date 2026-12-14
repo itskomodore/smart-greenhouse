@@ -128,6 +128,7 @@ export interface RigOptions {
   start?: boolean;
   /** Replace the jump filter (controls only; scenarios use the real assessReading). */
   assessReading?: NonNullable<ControllerDeps['assessReading']>;
+  rainAdvisor?: ControllerDeps['rainAdvisor'];
 }
 
 export class Rig {
@@ -189,6 +190,7 @@ export class Rig {
       },
       ...(opts.assessReading !== undefined ? { assessReading: opts.assessReading } : {}),
       tickMs: STEP_MS,
+      rainAdvisor: opts.rainAdvisor,
       dbTimeoutMs: opts.dbTimeoutMs ?? 20,
       tickTimeoutMs: 2000,
     });

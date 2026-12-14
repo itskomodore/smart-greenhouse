@@ -4,6 +4,7 @@ import { Calibration } from './components/Calibration.js';
 import { Cards } from './components/Cards.js';
 import { Chart } from './components/Chart.js';
 import { EventsList } from './components/EventsList.js';
+import { IrrigationAdvice } from './components/IrrigationAdvice.js';
 import { NetworkCard } from './components/NetworkCard.js';
 import { PumpPanel } from './components/PumpPanel.js';
 import { SettingsForm } from './components/SettingsForm.js';
@@ -89,6 +90,7 @@ export function App() {
         {tab === 'dashboard' && (
           <>
             <Cards />
+            <IrrigationAdvice />
             <Chart />
             <div className="grid-2">
               <PumpPanel token={token} />

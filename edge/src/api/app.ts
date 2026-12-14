@@ -42,10 +42,12 @@ import {
 } from './validation.js';
 
 import type { NetworkInfo } from './network.js';
+import { DISABLED_ADVICE, type IrrigationAdvice } from '../weather/advice.js';
 
 export interface ApiOptions {
   /** Network addresses shown on the dashboard (Thread/OTBR + LAN). Optional; omitted in tests. */
   network?: () => NetworkInfo;
+  irrigationAdvice?: () => IrrigationAdvice;
   repo: ApiRepo;
   controller: ApiController;
   bus: ApiBus;
@@ -307,6 +309,11 @@ export async function createApi(opts: ApiOptions): Promise<Api> {
       log.error({ err: errorMessage(err) }, 'events query failed');
       return reply.code(503).send(dbUnavailable('events'));
     }
+  });
+
+  app.get('/api/irrigation/advice', async (_req, reply) => {
+    reply.header('Cache-Control', 'no-store');
+    return opts.irrigationAdvice?.() ?? DISABLED_ADVICE;
   });
 
   app.get('/api/status', async () => {

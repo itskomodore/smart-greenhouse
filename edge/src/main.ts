@@ -8,6 +8,7 @@
  * and never exit the process.
  */
 import { existsSync } from 'node:fs';
+import { randomUUID } from 'node:crypto';
 import { resolve } from 'node:path';
 import { createApi, type Api } from './api/app.js';
 import { getNetworkInfo } from './api/network.js';
@@ -26,7 +27,11 @@ import { migrate } from './db/migrate.js';
 import { PgRepo } from './db/pg-repo.js';
 import { createPool } from './db/pool.js';
 import { startRetentionJob, type RetentionJob } from './db/retention.js';
+import { createWeatherArchive } from './db/weather-archive.js';
 import { createLogger, type Logger } from './log.js';
+import { RainAdvisor } from './weather/advice.js';
+import { createArchiveQueue } from './weather/archive-queue.js';
+import { startForecastJob } from './weather/forecast.js';
 
 type Config = ReturnType<typeof loadConfig>;
 
@@ -39,6 +44,8 @@ const PUMP_OFF_SEND_MS = 1_500;
 const PUMP_OFF_WAIT_MS = 3_000;
 const CLOSE_STEP_MS = 5_000;
 const SHUTDOWN_HARD_LIMIT_MS = 20_000;
+const WEATHER_ARCHIVE_RETENTION_DAYS = 90;
+const WEATHER_ARCHIVE_PURGE_MS = 6 * 60 * 60 * 1_000;
 
 function loadDotEnv(): void {
   const path = resolve(process.cwd(), '.env');
@@ -80,6 +87,20 @@ async function main(): Promise<void> {
     queryTimeoutMs: cfg.DB_QUERY_TIMEOUT_MS,
     connectTimeoutMs: cfg.DB_CONNECT_TIMEOUT_MS,
   });
+  const weatherLog = createLogger('weather');
+  // A weather write cannot occupy a connection reserved for irrigation.
+  const weatherPool = cfg.WEATHER_MODE === 'disabled' ? null : createPool(cfg.DATABASE_URL, 1, weatherLog, {
+    queryTimeoutMs: cfg.DB_QUERY_TIMEOUT_MS,
+    connectTimeoutMs: cfg.DB_CONNECT_TIMEOUT_MS,
+  });
+  const weatherArchive = weatherPool === null ? null : createWeatherArchive(weatherPool);
+  const weatherQueue = createArchiveQueue(weatherLog);
+  const rainAdvisor = cfg.WEATHER_MODE === 'disabled' ? undefined : new RainAdvisor(cfg.WEATHER_MODE, (advice) => {
+    if (!weatherArchive) return;
+    const eventId = randomUUID();
+    weatherQueue.enqueue(() => weatherArchive.saveDecision(advice, eventId));
+  });
+  let forecastJob: ReturnType<typeof startForecastJob> | undefined;
   let controller: Controller | null = null;
   let api: Api | null = null;
   let coap: CoapIngestServer | null = null;
@@ -98,6 +119,8 @@ async function main(): Promise<void> {
         if (migrateRetry) clearInterval(migrateRetry);
         for (const t of timers) clearInterval(t);
         retention?.stop();
+        forecastJob?.stop();
+        weatherQueue.stop();
       },
       closeHttp: async () => {
         if (api) await api.close();
@@ -112,7 +135,9 @@ async function main(): Promise<void> {
       closeIngest: async () => {
         if (coap) await coap.close();
       },
-      closePool: () => pool.end(),
+      closePool: async () => {
+        await Promise.all([pool.end(), weatherPool?.end()]);
+      },
     },
   });
   const onSignal = (signal: string): void => {
@@ -184,6 +209,7 @@ async function main(): Promise<void> {
     bus,
     tickMs: cfg.RULES_TICK_MS,
     log: createLogger('controller'),
+    rainAdvisor,
   });
 
   try {
@@ -194,6 +220,7 @@ async function main(): Promise<void> {
       apiToken: cfg.API_TOKEN,
       dashboardDir: resolve(process.cwd(), cfg.DASHBOARD_DIR),
       network: () => getNetworkInfo(cfg.COAP_PORT, cfg.THREAD_IFACE),
+      irrigationAdvice: rainAdvisor ? () => rainAdvisor.read(Date.now()) : undefined,
       log: createLogger('api'),
     });
     await api.app.listen({ host: cfg.HTTP_HOST, port: cfg.HTTP_PORT });
@@ -231,6 +258,22 @@ async function main(): Promise<void> {
 
   // ───── background jobs ─────
   retention = startRetentionJob({ repo: buffered, log: createLogger('db.retention') });
+  if (rainAdvisor && weatherArchive && cfg.WEATHER_LATITUDE !== undefined && cfg.WEATHER_LONGITUDE !== undefined) {
+    forecastJob = startForecastJob({
+      latitude: cfg.WEATHER_LATITUDE,
+      longitude: cfg.WEATHER_LONGITUDE,
+      log: weatherLog,
+      onSnapshot: (snapshot) => {
+        rainAdvisor.setForecast(snapshot);
+        weatherQueue.enqueue(() => weatherArchive.saveForecast(snapshot));
+      },
+    });
+    const purgeWeather = (): void => weatherQueue.enqueue(
+      () => weatherArchive.purgeOlderThan(WEATHER_ARCHIVE_RETENTION_DAYS),
+    );
+    purgeWeather();
+    timers.push(setInterval(purgeWeather, WEATHER_ARCHIVE_PURGE_MS));
+  }
 
   const gateway = createCloudGateway(cfg.CLOUD_ENABLED, createLogger('cloud'));
   const outboxLog = createLogger('cloud.outbox');

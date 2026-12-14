@@ -141,7 +141,15 @@ cd edge && for k in $(grep -hoE "^ +[A-Z][A-Z0-9_]+: " src/config/schema.ts src/
 - Dashboard: no external fonts, scripts or CDNs (it must work offline); render server text as text, never as HTML; keep the JS bundle under about 120 KB gzipped (currently about 83 KB).
 - Public contracts (`types.ts`, `config/schema.ts`, `001_init.sql`, `API.md`) change deliberately: update the code on both sides in the same change.
 
-## 9. Debugging
+## 9. Rain-aware irrigation
+
+Weather advice defaults to `disabled`. For a site where rain reaches the controlled soil, set `WEATHER_LATITUDE` and `WEATHER_LONGITUDE` on the Pi and start with `WEATHER_MODE=observe`. The dashboard shows the proposed deferral while the controller uses threshold rules. Test with the simulator and mock actuator before switching to `enabled`. Return to `observe` or `disabled` and restart the edge service to stop applying rain deferrals.
+
+The Pi fetches hourly forecasts every 30 minutes and treats them as stale after 90 minutes. An eligible automatic start can wait for the next full forecast hour if it predicts at least 1 mm of rain with at least 70% probability. Three accepted moisture readings from the same sensor must span at least 15 minutes in the last 30 minutes. The projected soil moisture must stay above the low threshold minus five percentage points, with a floor of zero. A deferral ends at the original deadline, on critical moisture, or when forecast support or start eligibility disappears.
+
+The archive keeps forecasts and advice transitions for 90 days. Compare observe-mode recommendations with actual moisture, then bench-test command expiry, duplicate commands, delayed ON after OFF, the actuator runtime limit, and Pi restarts before enabling with a real pump. Water use remains pump runtime until volume can be measured.
+
+## 10. Debugging
 
 ```bash
 curl localhost:8080/healthz

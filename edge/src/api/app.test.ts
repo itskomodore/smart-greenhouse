@@ -60,6 +60,14 @@ describe('health and auth', () => {
     expect(res.json()).toEqual({ ok: true });
   });
 
+  it('serves irrigation advice uncached, including when weather is disabled', async () => {
+    const h = await harness();
+    const res = await api(h).app.inject({ method: 'GET', url: '/api/irrigation/advice' });
+    expect(res.statusCode).toBe(200);
+    expect(res.headers['cache-control']).toBe('no-store');
+    expect(res.json()).toMatchObject({ mode: 'disabled', recommendation: 'threshold', defer_until: null });
+  });
+
   it.each([
     ['POST', '/api/pump', { cmd: 'off' }],
     ['PUT', '/api/settings', { low_threshold: 25 }],

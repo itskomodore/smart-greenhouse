@@ -32,6 +32,7 @@ import {
   type Trigger,
 } from '../types.js';
 import { AlarmBoard } from './alarms.js';
+import type { RainAdvisor } from '../weather/advice.js';
 
 /** Grace after max_s before the controller forces OFF itself (actuator's own timer should fire first). */
 export const GUARD_GRACE_MS = 2_000;
@@ -80,6 +81,7 @@ export interface ControllerDeps {
   tickMs?: number;
   dbTimeoutMs?: number;
   tickTimeoutMs?: number;
+  rainAdvisor?: RainAdvisor;
 }
 
 /** A start command sent by the controller, from send until its irrigation event is closed. */
@@ -157,6 +159,7 @@ export class Controller {
   private readonly tickTimeoutMs: number;
   private readonly alarms: AlarmBoard;
   private readonly commands: CommandManager;
+  private readonly rainAdvisor?: RainAdvisor;
 
   private settings: Settings | null = null;
   private pump: PumpState = 'unknown';
@@ -204,6 +207,7 @@ export class Controller {
     this.tickMs = deps.tickMs ?? 1000;
     this.dbTimeoutMs = deps.dbTimeoutMs ?? DB_TIMEOUT_MS;
     this.tickTimeoutMs = deps.tickTimeoutMs ?? TICK_TIMEOUT_MS;
+    this.rainAdvisor = deps.rainAdvisor;
     this.alarms = new AlarmBoard({
       repo: deps.repo,
       bus: deps.bus,
@@ -350,6 +354,7 @@ export class Controller {
 
   private async requestOff(id?: string): Promise<ManualResult> {
     this.stopEpoch++; // synchronous: any start still in progress is abandoned
+    this.rainAdvisor?.cancelDeferral();
     this.commands.cancel(['pump_on'], 'superseded by manual off');
     if (this.manual) {
       const m = this.manual;
@@ -440,9 +445,22 @@ export class Controller {
     } catch (err) {
       this.log.error({ err: errMessage(err) }, 'manual expiry check failed');
     }
-    const decision = this.decide(this.buildState(now, inFlight));
+    const state = this.buildState(now, inFlight);
+    const decision = this.decide(state);
+    const defer = this.rainAdvisor?.evaluate({
+      now: this.clock.now(),
+      latest: state.latest,
+      autoStartAllowed: decision.action === 'start' && decision.trigger === 'auto' &&
+        this.dbHealthy && !this.starting && !this.run && this.pump === 'off' &&
+        this.commands.inFlightCount() === 0,
+      autoRunActive: this.run?.trigger === 'auto',
+      lowThreshold: state.settings.low_threshold,
+      staleTimeoutMs: state.settings.stale_timeout_s * 1_000,
+      dryRaw: state.settings.soil_dry_raw,
+      wetRaw: state.settings.soil_wet_raw,
+    });
     try {
-      await this.execute(decision, now, inFlight);
+      if (!defer) await this.execute(decision, now, inFlight);
     } catch (err) {
       this.log.error({ err: errMessage(err) }, 'executing decision failed');
     }
@@ -749,6 +767,7 @@ export class Controller {
     const verdict = this.assess(this.latest, next, settings);
     if (verdict.accept) {
       this.latest = next;
+      this.rainAdvisor?.acceptReading(next, r.node_id, settings.soil_dry_raw, settings.soil_wet_raw);
       this.rejected = [];
       // A fresh reading ends a stale condition now, not at the next tick.
       await this.alarms.clear('sensor_stale');
@@ -778,6 +797,7 @@ export class Controller {
     if (spread > settings.max_soil_jump_pct / 4 || span < JUMP_MIN_SPAN_MS) return;
 
     this.latest = newest;
+    this.rainAdvisor?.acceptReading(newest, r.node_id, settings.soil_dry_raw, settings.soil_wet_raw, true);
     this.rejected = [];
     this.log.error(
       { soil_pct: newest.soil_pct, spread, span_ms: span },
@@ -905,6 +925,7 @@ export class Controller {
     if (r.closed) return;
     r.closed = true;
     r.closedAt = endMs;
+    if (result === 'completed' && r.ackedAt !== null) this.rainAdvisor?.completeRun();
     if (r.opening) {
       const got = await r.opening;
       r.opening = null;
