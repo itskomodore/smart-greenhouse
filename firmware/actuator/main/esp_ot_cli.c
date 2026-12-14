@@ -36,6 +36,7 @@
 #include "openthread/thread_ftd.h"
 #include "pump_control.h"
 #include "pump_coap.h"
+#include "thread_time.h"
 
 #if CONFIG_OPENTHREAD_STATE_INDICATOR_ENABLE
 #include "ot_led_strip.h"
@@ -51,6 +52,9 @@
 
 #define TAG "ot_esp_cli"
 
+static otIp6Address time_server;
+static bool use_thread_sntp;
+
 static void on_time_synced(struct timeval *tv)
 {
     (void)tv;
@@ -60,13 +64,19 @@ static void on_time_synced(struct timeval *tv)
 
 static void start_time_sync(void *arg, esp_event_base_t base, int32_t id, void *data)
 {
-    esp_netif_t *netif = esp_openthread_get_netif();
-    esp_err_t error = netif ? esp_netif_set_default_netif(netif) : ESP_ERR_INVALID_STATE;
-    if (error == ESP_OK) {
-        error = esp_netif_sntp_start();
+    esp_err_t error;
+    if (use_thread_sntp) {
+        error = thread_time_start(&time_server);
+    } else {
+        esp_netif_t *netif = esp_openthread_get_netif();
+        error = netif ? esp_netif_set_default_netif(netif) : ESP_ERR_INVALID_STATE;
+        if (error == ESP_OK) {
+            error = esp_netif_sntp_start();
+        }
     }
     if (error == ESP_OK) {
-        ESP_LOGI(TAG, "SNTP started on Thread for %s", CONFIG_ACTUATOR_SNTP_SERVER);
+        ESP_LOGI(TAG, "%s SNTP started for %s", use_thread_sntp ? "OpenThread UDP" : "lwIP",
+                 CONFIG_ACTUATOR_SNTP_SERVER);
     } else {
         ESP_LOGE(TAG, "Could not start Thread SNTP: %s", esp_err_to_name(error));
     }
@@ -92,11 +102,14 @@ void app_main(void)
     ESP_ERROR_CHECK(esp_vfs_eventfd_register(&eventfd_config));
 
     if (CONFIG_ACTUATOR_SNTP_SERVER[0] != '\0') {
-        esp_sntp_config_t sntp = ESP_NETIF_SNTP_DEFAULT_CONFIG(CONFIG_ACTUATOR_SNTP_SERVER);
-        sntp.sync_cb = on_time_synced;
-        sntp.wait_for_sync = false;
-        sntp.start = false;
-        ESP_ERROR_CHECK(esp_netif_sntp_init(&sntp));
+        use_thread_sntp = otIp6AddressFromString(CONFIG_ACTUATOR_SNTP_SERVER, &time_server) == OT_ERROR_NONE;
+        if (!use_thread_sntp) {
+            esp_sntp_config_t sntp = ESP_NETIF_SNTP_DEFAULT_CONFIG(CONFIG_ACTUATOR_SNTP_SERVER);
+            sntp.sync_cb = on_time_synced;
+            sntp.wait_for_sync = false;
+            sntp.start = false;
+            ESP_ERROR_CHECK(esp_netif_sntp_init(&sntp));
+        }
         ESP_ERROR_CHECK(esp_event_handler_register(OPENTHREAD_EVENT, OPENTHREAD_EVENT_ATTACHED,
                                                    start_time_sync, NULL));
     }

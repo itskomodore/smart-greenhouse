@@ -19,8 +19,9 @@ idf.py -p PORT flash monitor
 In menuconfig, set **Actuator → SNTP server hostname or IP address** to a
 server reachable from Thread. For offline use, provide a local IPv6 NTP
 server, such as a service on the Pi listening on its Thread-reachable IPv6
-address. Each boot needs a successful sync before the firmware accepts new
-PUT requests. GET remains available while waiting.
+address. Enter the Pi's IPv6 address directly to send SNTP through the
+OpenThread UDP socket. Each boot needs a successful sync before the firmware
+accepts new PUT requests. GET remains available while waiting.
 
 Use the serial console to provision the existing network's active dataset
 locally with `ot dataset set active <TLVS>`. Keep the dataset private. The
