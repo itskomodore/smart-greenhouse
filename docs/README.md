@@ -177,7 +177,7 @@ the Pi and never distribute it. Initial installation and package upgrades requir
 existing HTTPS, authentication, monitoring, and irrigation work without Internet access.
 
 Create the initial administrator from the Pi console using the bootstrap command in section 5.6,
-then sign in. Use a unique password of 15–128 characters. The CLI prompts without echo.
+then sign in. The password must be 5–128 characters. The CLI prompts without echo.
 
 ### 4.1 Layout on the Pi
 

@@ -13,10 +13,10 @@ const SESSION_SECONDS = 8 * 60 * 60;
 const AUTH_TIMEOUT_MS = 1_500;
 const tokenPattern = /^[A-Za-z0-9_-]{43}$/;
 const username = z.string().trim().toLowerCase().regex(/^[a-z0-9][a-z0-9_.-]{2,31}$/);
-const password = z.string().min(15).max(128);
+const password = z.string().min(5).max(128);
 const role = z.enum(['viewer', 'operator', 'admin']);
-const loginBody = z.object({ username, password: z.string().min(1).max(128) }).strict();
-const changeBody = z.object({ current_password: z.string().min(1).max(128), new_password: password }).strict();
+const loginBody = z.object({ username, password }).strict();
+const changeBody = z.object({ current_password: password, new_password: password }).strict();
 const createBody = z.object({ username, role, password }).strict();
 const updateBody = z.object({ role: role.optional(), disabled: z.boolean().optional() }).strict()
   .refine((value) => value.role !== undefined || value.disabled !== undefined);

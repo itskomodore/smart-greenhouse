@@ -31,7 +31,7 @@ async function main(): Promise<void> {
   if (!/^[a-z0-9][a-z0-9_.-]{2,31}$/.test(username)) throw new Error('Invalid username');
   const password = await prompt('Password: ', true);
   const confirmation = await prompt('Confirm password: ', true);
-  if (password.length < 15 || password.length > 128) throw new Error('Password must be 15–128 characters');
+  if (password.length < 5 || password.length > 128) throw new Error('Password must be 5–128 characters');
   if (password !== confirmation) throw new Error('Passwords do not match');
 
   const cfg = loadDbConfig();

@@ -31,7 +31,7 @@ export function Login({ onLogin }: { onLogin: (user: User) => void }) {
       <form className="card" onSubmit={submit}>
         <h1>Sign in</h1>
         <label>Username <input type="text" required autoComplete="username" value={username} onChange={(e) => setUsername(e.target.value)} /></label>
-        <label>Password <input required type="password" autoComplete="current-password" value={password} onChange={(e) => setPassword(e.target.value)} /></label>
+        <label>Password <input required minLength={5} maxLength={128} type="password" autoComplete="current-password" value={password} onChange={(e) => setPassword(e.target.value)} /></label>
         <button className="btn" disabled={busy}>Sign in</button>
         {error && <p className="error" role="alert">{error}</p>}
       </form>
@@ -66,8 +66,8 @@ export function ChangePassword({ required, onChanged }: { required: boolean; onC
     <form className="card" onSubmit={submit}>
       <h2>Change password</h2>
       {required && <p>You must change your temporary password before continuing.</p>}
-      <label>Current password <input required type="password" autoComplete="current-password" value={current} onChange={(e) => setCurrent(e.target.value)} /></label>
-      <label>New password <input required minLength={15} maxLength={128} type="password" autoComplete="new-password" value={next} onChange={(e) => setNext(e.target.value)} /></label>
+      <label>Current password <input required minLength={5} maxLength={128} type="password" autoComplete="current-password" value={current} onChange={(e) => setCurrent(e.target.value)} /></label>
+      <label>New password <input required minLength={5} maxLength={128} type="password" autoComplete="new-password" value={next} onChange={(e) => setNext(e.target.value)} /></label>
       <button className="btn" disabled={busy}>Change password</button>
       {error && <p className="error" role="alert">{error}</p>}
     </form>
@@ -139,7 +139,7 @@ export function Users({ currentId, onCurrentUser }: { currentId: string; onCurre
             {roles.map((value) => <option key={value}>{value}</option>)}
           </select>
         </label>
-        <label>Temporary password <input required minLength={15} maxLength={128} type="password" autoComplete="new-password" value={password} onChange={(e) => setPassword(e.target.value)} /></label>
+        <label>Temporary password <input required minLength={5} maxLength={128} type="password" autoComplete="new-password" value={password} onChange={(e) => setPassword(e.target.value)} /></label>
         <button className="btn" disabled={busy}>Create user</button>
       </form>
       {users.map((user) => (
@@ -172,7 +172,7 @@ export function Users({ currentId, onCurrentUser }: { currentId: string; onCurre
           </button>
           {resetId === user.id && (
             <form onSubmit={resetPassword}>
-              <label>Temporary password <input required minLength={15} maxLength={128} type="password" autoComplete="new-password" value={reset} onChange={(e) => setReset(e.target.value)} /></label>
+              <label>Temporary password <input required minLength={5} maxLength={128} type="password" autoComplete="new-password" value={reset} onChange={(e) => setReset(e.target.value)} /></label>
               <button className="btn" disabled={busy}>Set password</button>
               <button type="button" className="btn ghost" onClick={() => { setReset(''); setResetId(null); }}>
                 Cancel

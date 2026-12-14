@@ -2,8 +2,8 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { authHeader, buildHarness, roleHeader, TEST_ORIGIN, T0, type Harness } from './test-support.js';
 
 const harnesses: Harness[] = [];
-const initialPassword = 'temporary-viewer-password';
-const newPassword = 'a-different-viewer-password';
+const initialPassword = 'f7h2m';
+const newPassword = 'x'.repeat(128);
 
 async function setup(): Promise<Harness> {
   const h = await buildHarness();
@@ -95,6 +95,15 @@ describe('local account API', () => {
     expect(loggedOut.statusCode).toBe(200);
     expect(loggedOut.headers['set-cookie']).toEqual(expect.stringContaining('Max-Age=0'));
     expect((await api.app.inject({ url: '/api/latest', headers: nextHeaders })).statusCode).toBe(401);
+  });
+
+  it.each([4, 129])('rejects a password of %i characters', async (length) => {
+    const { api } = await setup();
+    const response = await api.app.inject({
+      method: 'POST', url: '/api/users', headers: authHeader,
+      payload: { username: 'newviewer', role: 'viewer', password: 'x'.repeat(length) },
+    });
+    expect(response.statusCode).toBe(400);
   });
 
   it('rejects invalid credentials and throttles repeated attempts per account', async () => {
