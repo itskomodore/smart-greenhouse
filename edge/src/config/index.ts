@@ -1,8 +1,16 @@
+import { existsSync } from 'node:fs';
+import { resolve } from 'node:path';
 import { z } from 'zod';
 import { EnvSchema, type Env } from './schema.js';
 import { SETTINGS_DEFAULTS, type Settings } from '../types.js';
 
 export type { Env };
+
+/** Load local configuration without overriding values set by the shell or service manager. */
+export function loadDotEnv(): void {
+  const path = resolve(process.cwd(), '.env');
+  if (existsSync(path)) process.loadEnvFile(path);
+}
 
 /**
  * DB timeouts. Kept here (not in schema.ts, which is supervisor-owned) so a hung DB

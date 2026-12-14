@@ -7,7 +7,6 @@
  * effort, bounded) → CoAP close → timers off → pool close → exit. Unhandled rejections are logged
  * and never exit the process.
  */
-import { existsSync } from 'node:fs';
 import { randomUUID } from 'node:crypto';
 import { resolve } from 'node:path';
 import { createApi, type Api } from './api/app.js';
@@ -19,7 +18,7 @@ import { createCoapActuatorAdapter } from './actuator/adapter.js';
 import { bus } from './bus.js';
 import { createCloudGateway } from './cloud/gateway.js';
 import { pumpOutbox } from './cloud/outbox.js';
-import { ConfigError, bootSettingsDefaults, loadConfig } from './config/index.js';
+import { ConfigError, bootSettingsDefaults, loadConfig, loadDotEnv } from './config/index.js';
 import { Controller } from './controller/loop.js';
 import { createCoapIngestServer, type CoapIngestServer } from './coap/server.js';
 import { BufferedRepo } from './db/buffered-repo.js';
@@ -47,11 +46,6 @@ const CLOSE_STEP_MS = 5_000;
 const SHUTDOWN_HARD_LIMIT_MS = 20_000;
 const WEATHER_ARCHIVE_RETENTION_DAYS = 90;
 const WEATHER_ARCHIVE_PURGE_MS = 6 * 60 * 60 * 1_000;
-
-function loadDotEnv(): void {
-  const path = resolve(process.cwd(), '.env');
-  if (existsSync(path)) process.loadEnvFile(path);
-}
 
 async function main(): Promise<void> {
   let envError: unknown = null;

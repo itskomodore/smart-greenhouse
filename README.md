@@ -43,7 +43,7 @@ cd sim && pnpm install && pnpm tsx sensor-sim.ts --host 127.0.0.1 --port 5683 --
 
 Open the dashboard at `http://localhost:8080`. While edge is running, use `cd edge && pnpm build:dashboard` to rebuild dashboard assets, then reload the page.
 
-Create the first administrator with `cd edge && pnpm exec tsx src/db/manage-users.ts bootstrap`, then sign in. Set `DATABASE_URL` in the CLI environment.
+Create the first administrator with `pnpm -C edge exec tsx src/db/manage-users.ts bootstrap`, then sign in. The command uses the same `DATABASE_URL` as Edge, with shell settings taking precedence over `edge/.env`.
 
 ## Tests
 

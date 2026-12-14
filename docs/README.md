@@ -95,7 +95,7 @@ cp .env.example .env            # then set NODE_ENV=development and DATABASE_URL
 pnpm dev                        # builds dashboard, runs migrations, starts CoAP :5683 and HTTP :8080
 ```
 
-Create the first administrator with `pnpm exec tsx src/db/manage-users.ts bootstrap` after setting `DATABASE_URL` in the CLI environment. Passwords are prompted without echo. The `.env` file is gitignored.
+Create the first administrator from `edge/` with `pnpm exec tsx src/db/manage-users.ts bootstrap`. The command loads the same local configuration as Edge and respects any `DATABASE_URL` exported in the shell. Passwords are prompted without echo. The `.env` file is gitignored.
 
 Open the dashboard at `http://localhost:8080`. While edge is running, `cd edge && pnpm build:dashboard`
 rebuilds the UI. Reload the page to see changes. Run `pnpm typecheck && pnpm test` from `edge/`

@@ -1,6 +1,6 @@
 import { createInterface } from 'node:readline/promises';
 import { Writable } from 'node:stream';
-import { loadDbConfig } from '../config/index.js';
+import { loadDbConfig, loadDotEnv } from '../config/index.js';
 import { hashPassword } from '../api/password.js';
 import { createLogger } from '../log.js';
 import { createAuthStore } from './auth-store.js';
@@ -27,6 +27,8 @@ async function main(): Promise<void> {
   if ((command !== 'bootstrap' && command !== 'reset') || process.argv.length !== 3) {
     throw new Error('Usage: manage-users.js bootstrap|reset (credentials are prompted interactively)');
   }
+  loadDotEnv();
+  const cfg = loadDbConfig();
   const username = (await prompt('Username: ')).trim().toLowerCase();
   if (!/^[a-z0-9][a-z0-9_.-]{2,31}$/.test(username)) throw new Error('Invalid username');
   const password = await prompt('Password: ', true);
@@ -34,7 +36,6 @@ async function main(): Promise<void> {
   if (password.length < 5 || password.length > 128) throw new Error('Password must be 5–128 characters');
   if (password !== confirmation) throw new Error('Passwords do not match');
 
-  const cfg = loadDbConfig();
   const log = createLogger('db.manage-users');
   const pool = createPool(cfg.DATABASE_URL, cfg.DB_POOL_MAX, log, {
     queryTimeoutMs: cfg.DB_QUERY_TIMEOUT_MS, connectTimeoutMs: cfg.DB_CONNECT_TIMEOUT_MS,
