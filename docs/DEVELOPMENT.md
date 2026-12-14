@@ -10,7 +10,7 @@ Requirements: Node 20+ (CI target: current LTS), pnpm, Postgres 14+.
 createdb greenhouse
 cd edge && pnpm install
 cp .env.example .env          # set API_TOKEN (>= 16 chars) and DATABASE_URL
-pnpm dev                      # tsx watch; CoAP :5683, HTTP :8080; migrations run at boot
+pnpm dev                      # builds dashboard, then starts CoAP :5683 and HTTP :8080
 ```
 
 The default `DATABASE_URL` uses role `greenhouse`, which only exists on a Pi after `install.sh`. On a dev machine point it at your own role, for example `postgres://you@localhost:5432/greenhouse`. If the DB is unreachable the service still runs and buffers readings in memory (see 5.4).
@@ -21,10 +21,10 @@ The default `DATABASE_URL` uses role `greenhouse`, which only exists on a Pi aft
 | All edge tests | `cd edge && pnpm test` |
 | One file or pattern | `pnpm exec vitest run test/scenarios/s3` |
 | Postgres integration tests | `DATABASE_URL_TEST=postgres://... pnpm test` (skipped otherwise) |
-| Build | `cd edge && pnpm build` (output `dist/`; `.sql` files are **not** copied by `tsc`, `install.sh` copies them) |
+| Build | `cd edge && pnpm build` (outputs `dist/main.js` and `dist/dashboard`; `.sql` files are **not** copied by `tsc`, `install.sh` copies them) |
 | Mock actuator | `cd edge && pnpm mock-actuator` |
-| Dashboard dev | `cd dashboard && pnpm dev` (Vite, proxies `/api` to `:8080`) |
-| Dashboard checks | `cd dashboard && pnpm typecheck && pnpm test && pnpm build` |
+| Dashboard | Served by edge at `http://localhost:8080`; run `cd edge && pnpm build:dashboard` to rebuild assets while edge runs |
+| Checks | `cd edge && pnpm typecheck && pnpm test` (covers edge and dashboard) |
 | Sensor simulator | `cd sim && pnpm tsx sensor-sim.ts --mode drying --interval 5` |
 
 ## 2. Repository map
@@ -43,7 +43,7 @@ edge/src/
   cloud/              gateway.ts (no-op stub), outbox.ts
   bus.ts, log.ts      typed event bus, pino logger
 edge/test/            scenarios/ (end-to-end adverse tests), harness/rig.ts
-dashboard/src/        components/, lib/ (api, live SSE state, format, pumpState)
+edge/dashboard/src/   components/, lib/ (api, live SSE state, format, pumpState)
 sim/                  sensor-sim.ts, payloads.ts
 deploy/               systemd units, install.sh, journald drop-in
 ```
@@ -116,7 +116,7 @@ Known open issues (from the final audit, not yet fixed; resolve before connectin
 
 ## 7. Common changes
 
-**Add or change a setting.** Add the field and default in `types.ts` (`Settings`, `SETTINGS_DEFAULTS`); add range validation in `api/validation.ts` and the matching client check in `dashboard/src/lib/format.ts`; show it in `SettingsForm.tsx`; document it in `API.md`.
+**Add or change a setting.** Add the field and default in `types.ts` (`Settings`, `SETTINGS_DEFAULTS`); add range validation in `api/validation.ts` and the matching client check in `edge/dashboard/src/lib/format.ts`; show it in `SettingsForm.tsx`; document it in `API.md`.
 
 **Add an environment variable.** Add it to `config/schema.ts` (or `config/index.ts` for non-contract keys), then to `edge/.env.example`. Every key must appear in `.env.example`:
 
@@ -126,7 +126,7 @@ cd edge && for k in $(grep -hoE "^ +[A-Z][A-Z0-9_]+: " src/config/schema.ts src/
 
 **Add a migration.** Add `edge/src/db/migrations/00N_name.sql` (plain SQL, applied in order inside a transaction, recorded in `schema_migrations`). Never edit an applied migration. If you add a `Repo` method, implement it in `PgRepo` and `BufferedRepo` and `MemRepo` (`actuator/test-support.ts`).
 
-**Add an API endpoint.** Add the route in `api/app.ts`, a zod schema in `api/validation.ts`, write endpoints behind the bearer check, errors as `{error, message}`, and a test with `fastify.inject`. Update `API.md` and `dashboard/src/types.ts`.
+**Add an API endpoint.** Add the route in `api/app.ts`, a zod schema in `api/validation.ts`, write endpoints behind the bearer check, errors as `{error, message}`, and a test with `fastify.inject`. Update `API.md` and `edge/dashboard/src/types.ts`.
 
 **Change the actuator protocol.** Edit `actuator/adapter.ts` only; update the mock in `coap/mock-actuator.ts` and the actuator section of `API.md`. Nothing else should know the path or payload.
 

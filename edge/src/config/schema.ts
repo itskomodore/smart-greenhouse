@@ -17,7 +17,8 @@ export const EnvSchema = z.object({
   HTTP_HOST: z.string().default('127.0.0.1'),
   HTTP_PORT: z.coerce.number().int().default(8080),
   API_TOKEN: z.string().min(16, 'API_TOKEN must be >=16 chars'), // required, no default
-  DASHBOARD_DIR: z.string().default('../dashboard/dist'),
+  DASHBOARD_DIR: z.string().default('dist/dashboard')
+    .transform((dir) => dir === '../dashboard/dist' ? 'dist/dashboard' : dir),
 
   // CoAP server (sensor ingest)
   COAP_HOST: z.string().default('::'),

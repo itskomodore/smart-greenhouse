@@ -46,7 +46,7 @@ Process and memory: one Node process (`dist/main.js`), `--max-old-space-size=160
 Code map (`edge/src`): `main.ts` (boot and shutdown), `coap/` (ingest and mock actuator),
 `actuator/` (adapter and command lifecycle), `rules/` (pure decision), `controller/` (the loop),
 `db/` (pg repo, buffered repo, migrations, retention), `api/` (HTTP, SSE), `cloud/` (outbox,
-gateway stub), `config/` (env schema). `dashboard/` is a Vite React app. `sim/` is a fake sensor.
+gateway stub), `config/` (env schema). `edge/dashboard/src/` is the Vite React app. `sim/` is a fake sensor.
 `deploy/` holds the installer, units and journald drop-in.
 
 ---
@@ -92,15 +92,16 @@ Use a real password in anything you share. The integration test reads `DATABASE_
 cd edge
 pnpm install
 cp .env.example .env            # then set API_TOKEN (>= 16 chars) and DATABASE_URL
-pnpm migrate                    # applies src/db/migrations/*.sql, idempotent
-pnpm test                       # vitest, unit tests (no hardware, no DB)
+pnpm dev                        # builds dashboard, runs migrations, starts CoAP :5683 and HTTP :8080
 ```
 
 Generate a token with `openssl rand -hex 32`. The `.env` file is gitignored.
 
-Run the edge in watch mode (`pnpm dev`, `tsx watch src/main.ts`) or the built output (`pnpm build`
-then `pnpm start`). The migrator finds its SQL under `src/` when run from `dist/`, so `pnpm start`
-works from a checkout.
+Open the dashboard at `http://localhost:8080`. While edge is running, `cd edge && pnpm build:dashboard`
+rebuilds the UI. Reload the page to see changes. Run `pnpm typecheck && pnpm test` from `edge/`
+to check both edge and dashboard. `pnpm build` outputs `dist/main.js` and
+`dist/dashboard`; `.sql` files are copied by the installer. The static asset directory defaults
+to `dist/dashboard` and can be overridden with `DASHBOARD_DIR`.
 
 ### 3.3 Mock actuator
 
@@ -132,19 +133,6 @@ pnpm sim -- --rate 50 --count 500                          # 50 msg/s burst
 The sim targets `127.0.0.1:5683` by default (`--host`, `--port` to change). Expected replies are
 `2.04`/`2.01` for valid data and `4.00`/`4.15` for garbage.
 
-### 3.5 Dashboard
-
-```sh
-cd dashboard
-pnpm install
-pnpm dev                        # Vite on http://localhost:5173, proxies /api and /healthz
-```
-
-The proxy target defaults to `http://localhost:8080`. Override with
-`DASHBOARD_PROXY_TARGET=http://<pi>:8080` to watch a real edge. For a production-style build,
-run `pnpm build`. The edge then serves `dashboard/dist` at `/` when `DASHBOARD_DIR` points at it.
-Without a build the API still runs, and the edge logs `dashboard directory missing; serving API only`.
-
 ---
 
 ## 4. Install and deploy (Raspberry Pi OS)
@@ -166,21 +154,21 @@ sudo ./deploy/install.sh --http-host 192.168.1.50 --actuator-host 192.168.1.60
 
 What the installer does, in order: apt packages, NodeSource Node LTS (`NODE_MAJOR`, default 24),
 pnpm via corepack, the `greenhouse` system user, `/etc/greenhouse/edge.env` (0600, root), the
-`greenhouse` PostgreSQL role and database with a generated password, a build of `edge` and
-`dashboard` from this checkout, a runtime tree in `/opt/greenhouse` (dist, migrations, production
-dependencies, dashboard build), migrations, the systemd units, the journald drop-in, then enable,
+`greenhouse` PostgreSQL role and database with a generated password, a build of edge including the
+dashboard from this checkout, a runtime tree in `/opt/greenhouse` (dist, migrations, production
+dependencies), migrations, the systemd units, the journald drop-in, then enable,
 start and a `/healthz` check.
 
 It is idempotent. Re-run it after `git pull` to upgrade. It refuses to run as a non-root user. It
 never prints a secret. The API token and DB password appear only in `/etc/greenhouse/edge.env`.
-Existing values are kept, and only missing keys are added.
+The installer adds missing keys and migrates the old dashboard path to the integrated build. It preserves custom dashboard paths and existing credentials.
 
 ### 4.1 Layout on the Pi
 
 | Path | Owner | Mode | Contents |
 |---|---|---|---|
 | `/opt/greenhouse/edge` | root | 0755 | `dist/`, `node_modules/` (prod), `package.json`, lockfile |
-| `/opt/greenhouse/dashboard/dist` | root | 0755 | dashboard build |
+| `/opt/greenhouse/edge/dist/dashboard` | root | 0755 | dashboard build, served by edge by default |
 | `/etc/greenhouse/edge.env` | root | 0600 | every edge setting, `API_TOKEN`, `DATABASE_URL` (secrets) |
 | `/etc/systemd/system/greenhouse-edge.service` | root | 0644 | the unit |
 | `/etc/systemd/journald.conf.d/greenhouse.conf` | root | 0644 | journal caps |

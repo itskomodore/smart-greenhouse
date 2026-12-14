@@ -8,8 +8,8 @@
 #   2. pnpm via corepack
 #   3. system user `greenhouse`, /etc/greenhouse/edge.env (0600, root) with generated API_TOKEN
 #   4. postgres role + database `greenhouse` with a generated password (never printed)
-#   5. builds edge + dashboard from this checkout as the invoking user
-#   6. stages a runtime tree under /opt/greenhouse (edge/dist, migrations, prod deps, dashboard/dist)
+#   5. builds edge and its integrated dashboard from this checkout as the invoking user
+#   6. stages a runtime tree under /opt/greenhouse (edge/dist, migrations, prod deps)
 #   7. runs migrations, installs systemd units + journald drop-in, enables and starts the service
 #
 # Secrets are written only to /etc/greenhouse/edge.env (root, 0600). They are never echoed.
@@ -181,7 +181,7 @@ log "step 3/7: user, directories, env file"
 if ! id "$APP_USER" >/dev/null 2>&1; then
   useradd --system --no-create-home --home-dir /var/lib/greenhouse-edge --shell /usr/sbin/nologin "$APP_USER"
 fi
-install -d -m 0755 "$APP_ROOT" "$APP_ROOT/edge" "$APP_ROOT/dashboard"
+install -d -m 0755 "$APP_ROOT" "$APP_ROOT/edge"
 install -d -m 0750 -o root -g root "$CONF_DIR"
 
 [[ -f "$ENV_FILE" ]] || { : >"$ENV_FILE"; chown root:root "$ENV_FILE"; chmod 0600 "$ENV_FILE"; }
@@ -190,7 +190,12 @@ install -d -m 0750 -o root -g root "$CONF_DIR"
 env_default NODE_ENV production
 env_default LOG_LEVEL info
 env_default HTTP_PORT 8080
-env_default DASHBOARD_DIR "$APP_ROOT/dashboard/dist"
+# Migrate the old installer default; retain operator-supplied paths.
+if [[ "$(env_get DASHBOARD_DIR)" == "$APP_ROOT/dashboard/dist" ]]; then
+  env_set DASHBOARD_DIR "$APP_ROOT/edge/dist/dashboard"
+else
+  env_default DASHBOARD_DIR "$APP_ROOT/edge/dist/dashboard"
+fi
 env_default COAP_HOST "::"
 env_default COAP_PORT 5683
 env_default ACTUATOR_PORT 5684
@@ -269,10 +274,8 @@ unset db_pw
 log "step 5/7: build edge and dashboard"
 run_as_build pnpm --dir "$REPO_ROOT/edge" install --frozen-lockfile
 run_as_build pnpm --dir "$REPO_ROOT/edge" build
-run_as_build pnpm --dir "$REPO_ROOT/dashboard" install --frozen-lockfile
-run_as_build pnpm --dir "$REPO_ROOT/dashboard" build
 [[ -f "$REPO_ROOT/edge/dist/main.js" ]] || die "edge build did not produce dist/main.js"
-[[ -f "$REPO_ROOT/dashboard/dist/index.html" ]] || die "dashboard build did not produce dist/index.html"
+[[ -f "$REPO_ROOT/edge/dist/dashboard/index.html" ]] || die "dashboard build did not produce dist/index.html"
 
 # ───────────── 6. stage runtime tree ─────────────
 
@@ -283,12 +286,11 @@ if systemctl is-active --quiet "$SERVICE"; then
   systemctl stop "$SERVICE"
 fi
 
-rm -rf "$APP_ROOT/edge/dist" "$APP_ROOT/dashboard/dist"
+rm -rf "$APP_ROOT/edge/dist"
 cp -R "$REPO_ROOT/edge/dist" "$APP_ROOT/edge/dist"
 # tsc does not copy .sql files. The migrator looks for dist/db/migrations first, so ship them there.
 install -d "$APP_ROOT/edge/dist/db/migrations"
 cp "$REPO_ROOT"/edge/src/db/migrations/*.sql "$APP_ROOT/edge/dist/db/migrations/"
-cp -R "$REPO_ROOT/dashboard/dist" "$APP_ROOT/dashboard/dist"
 install -m 0644 "$REPO_ROOT/edge/package.json" "$APP_ROOT/edge/package.json"
 install -m 0644 "$REPO_ROOT/edge/pnpm-lock.yaml" "$APP_ROOT/edge/pnpm-lock.yaml"
 
