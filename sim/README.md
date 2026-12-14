@@ -17,8 +17,8 @@ Runs with `tsx`; no build step.
 ## Usage
 
 ```sh
-pnpm sim -- --help
-pnpm sim -- --host 192.168.1.20 --port 5683 --interval 5 --id node-a
+pnpm sim --help
+pnpm sim --host 192.168.1.20 --port 5683 --interval 5 --id node-a
 ```
 
 Or directly: `pnpm exec tsx sensor-sim.ts [options]`.
@@ -55,16 +55,16 @@ Set `LOG_LEVEL=warn` to log only mismatches (the final `done` line is info and i
 
 ```sh
 # one plausible node, every 5 s, forever
-pnpm sim -- --id node-a
+pnpm sim --id node-a
 
 # dry-out cycle, 200 messages at 1 s
-pnpm sim -- --mode drying --interval 1 --count 200
+pnpm sim --mode drying --interval 1 --count 200
 
 # 50 msg/s burst for 10 s
-pnpm sim -- --rate 50 --count 500
+pnpm sim --rate 50 --count 500
 
 # malformed traffic, reproducible
-pnpm sim -- --mode garbage --count 50 --interval 0.2 --seed 42
+pnpm sim --mode garbage --count 50 --interval 0.2 --seed 42
 ```
 
 ## Notes

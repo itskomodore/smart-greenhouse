@@ -112,12 +112,12 @@ Adverse knobs for testing retries and idempotency: `MOCK_DROP_RATE=0.3`, `MOCK_N
 ```sh
 cd sim
 pnpm install
-pnpm sim -- --help
-pnpm sim -- --id node-a --interval 5                       # plausible values, every 5 s
-pnpm sim -- --mode drying --interval 1 --count 200         # soil dries, then "irrigated" reset
-pnpm sim -- --mode stuck --interval 5                      # identical values, stale check
-pnpm sim -- --mode garbage --count 50 --interval 0.2 --seed 42   # malformed traffic
-pnpm sim -- --rate 50 --count 500                          # 50 msg/s burst
+pnpm sim --help
+pnpm sim --id node-a --interval 5                       # plausible values, every 5 s
+pnpm sim --mode drying --interval 1 --count 200         # soil dries, then "irrigated" reset
+pnpm sim --mode stuck --interval 5                      # identical values, stale check
+pnpm sim --mode garbage --count 50 --interval 0.2 --seed 42   # malformed traffic
+pnpm sim --rate 50 --count 500                          # 50 msg/s burst
 ```
 
 The sim targets `127.0.0.1:5683` by default (`--host`, `--port` to change). Expected replies are

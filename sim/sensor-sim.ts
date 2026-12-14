@@ -53,7 +53,8 @@ function parseNumber(key: string, raw: string, opts: { int: boolean; min: number
 /** Parses argv. Returns 'help' when --help is given. Throws UsageError on bad input. */
 export function parseArgs(argv: readonly string[]): SimConfig | 'help' {
   const values = new Map<string, string>();
-  for (let i = 0; i < argv.length; i++) {
+  // Some package runners forward a leading argument separator.
+  for (let i = argv[0] === '--' ? 1 : 0; i < argv.length; i++) {
     const arg = argv[i] ?? '';
     if (arg === '--help' || arg === '-h') return 'help';
     if (!arg.startsWith('--')) throw new UsageError(`unexpected argument "${arg}"`);
