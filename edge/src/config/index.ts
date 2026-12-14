@@ -12,17 +12,6 @@ export function loadDotEnv(): void {
   if (existsSync(path)) process.loadEnvFile(path);
 }
 
-/**
- * DB timeouts. Kept here (not in schema.ts, which is supervisor-owned) so a hung DB
- * rejects fast instead of stalling the rules loop or the pump OFF path.
- */
-const DbTimeoutSchema = z.object({
-  DB_QUERY_TIMEOUT_MS: z.coerce.number().int().min(100).default(5000),
-  DB_CONNECT_TIMEOUT_MS: z.coerce.number().int().min(100).default(3000),
-});
-
-export type DbTimeouts = z.infer<typeof DbTimeoutSchema>;
-
 export class ConfigError extends Error {
   constructor(public readonly issues: string[]) {
     super(`Invalid configuration:\n  - ${issues.join('\n  - ')}`);
@@ -35,16 +24,13 @@ function issuesOf(error: z.ZodError): string[] {
 }
 
 /**
- * Parse and validate process env using EnvSchema plus DB timeouts. Throws ConfigError listing every bad key.
+ * Parse and validate process env. Throws ConfigError listing every bad key.
  * `source` defaults to process.env; pass an object in tests.
  */
-export function loadConfig(source: NodeJS.ProcessEnv = process.env): Env & DbTimeouts {
+export function loadConfig(source: NodeJS.ProcessEnv = process.env): Env {
   const r = EnvSchema.safeParse(source);
-  const t = DbTimeoutSchema.safeParse(source);
-  if (!r.success || !t.success) {
-    throw new ConfigError([...(r.success ? [] : issuesOf(r.error)), ...(t.success ? [] : issuesOf(t.error))]);
-  }
-  return { ...r.data, ...t.data };
+  if (!r.success) throw new ConfigError(issuesOf(r.error));
+  return r.data;
 }
 
 /**
@@ -52,14 +38,11 @@ export function loadConfig(source: NodeJS.ProcessEnv = process.env): Env & DbTim
  */
 export function loadDbConfig(
   source: NodeJS.ProcessEnv = process.env,
-): Pick<Env, 'DATABASE_URL' | 'DB_POOL_MAX' | 'LOG_LEVEL'> & DbTimeouts {
-  const DbOnly = EnvSchema.innerType().pick({ DATABASE_URL: true, DB_POOL_MAX: true, LOG_LEVEL: true });
+): Pick<Env, 'DB_PATH' | 'LOG_LEVEL'> {
+  const DbOnly = EnvSchema.innerType().pick({ DB_PATH: true, LOG_LEVEL: true });
   const r = DbOnly.safeParse(source);
-  const t = DbTimeoutSchema.safeParse(source);
-  if (!r.success || !t.success) {
-    throw new ConfigError([...(r.success ? [] : issuesOf(r.error)), ...(t.success ? [] : issuesOf(t.error))]);
-  }
-  return { ...r.data, ...t.data };
+  if (!r.success) throw new ConfigError(issuesOf(r.error));
+  return r.data;
 }
 
 /**

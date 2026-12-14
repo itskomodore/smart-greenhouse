@@ -4,10 +4,10 @@
 #   sudo ./deploy/install.sh [--http-host <lan-ipv4>] [--actuator-host <ipv4>] [--with-mock-actuator]
 #
 # What it does (idempotent: re-run after `git pull` to upgrade):
-#   1. apt: ca-certificates, curl, gnupg, openssl, iproute2, postgresql (NodeSource Node LTS)
+#   1. apt: ca-certificates, curl, gnupg, openssl, iproute2, caddy (NodeSource Node LTS)
 #   2. pnpm via corepack
 #   3. system user `greenhouse`, /etc/greenhouse/edge.env (0600, root)
-#   4. postgres role + database `greenhouse` with a generated password (never printed)
+#   4. SQLite state directory and DB_PATH default
 #   5. builds edge and its integrated dashboard from this checkout as the invoking user
 #   6. stages a runtime tree under /opt/greenhouse (edge/dist, migrations, prod deps)
 #   7. runs migrations, installs systemd units + journald drop-in, enables and starts the service
@@ -148,7 +148,7 @@ export DEBIAN_FRONTEND=noninteractive
 caddy_preinstalled=0
 if dpkg-query -W -f='${Status}' caddy 2>/dev/null | grep -q 'install ok installed'; then caddy_preinstalled=1; fi
 apt-get update -qq
-apt-get install -y -qq ca-certificates curl gnupg openssl iproute2 util-linux postgresql postgresql-client caddy
+apt-get install -y -qq ca-certificates curl gnupg openssl iproute2 util-linux caddy
 # Debian may start its stock service on package installation. Only disable it when
 # this run installed it; an existing operator-managed Caddy service is untouched.
 if (( ! caddy_preinstalled )); then systemctl disable --now caddy >/dev/null; fi
@@ -172,6 +172,7 @@ else
   apt-get install -y -qq nodejs
   [[ "$(current_node_major)" == "$NODE_MAJOR" ]] || die "node major is $(current_node_major), expected $NODE_MAJOR"
 fi
+node -e 'const [major, minor] = process.versions.node.split(".").map(Number); if (major < 22 || (major === 22 && minor < 13)) process.exit(1)' || die "Node.js 22.13 or newer is required"
 log "node $(node -v), npm $(npm -v 2>/dev/null || echo n/a)"
 
 log "pnpm via corepack"
@@ -203,10 +204,7 @@ env_default COAP_HOST "::"
 env_default COAP_PORT 5683
 env_default ACTUATOR_PORT 5684
 env_default ACTUATOR_TIMEOUT_MS 3000
-env_default DB_POOL_MAX 4
 env_default DB_BUFFER_MAX 5000
-env_default DB_QUERY_TIMEOUT_MS 5000
-env_default DB_CONNECT_TIMEOUT_MS 3000
 env_default SOIL_DRY_RAW 3000
 env_default SOIL_WET_RAW 1200
 env_default RULES_TICK_MS 1000
@@ -246,30 +244,11 @@ if [[ "$(env_get ACTUATOR_HOST)" == "127.0.0.1" && $WITH_MOCK -eq 0 ]]; then
   warn "ACTUATOR_HOST is 127.0.0.1 and the mock actuator is not enabled: pump commands will fail (fail-safe). Set --actuator-host once the real pump driver is up."
 fi
 
-# ───────────── 4. PostgreSQL role + database ─────────────
+# ───────────── 4. SQLite state directory ─────────────
 
-log "step 4/7: postgres role and database"
-systemctl enable --now postgresql >/dev/null
-
-# Reuse the password from an existing DATABASE_URL so re-runs do not churn credentials.
-db_pw="$(env_get DATABASE_URL | sed -n 's#^postgres://[^:]*:\([^@]*\)@.*#\1#p')"
-if ! [[ "$db_pw" =~ ^[0-9a-f]{32,}$ ]]; then
-  db_pw="$(openssl rand -hex 24)"
-  log "generated database password (stored in $ENV_FILE only)"
-fi
-
-# The password reaches psql over stdin (never on argv). Its value is hex, so quoting is safe.
-# Errors are suppressed because psql may echo the statement, which contains the password.
-if ! { printf "\\\\set pw '%s'\n" "$db_pw"; cat <<'SQL'
-SELECT 'CREATE ROLE greenhouse LOGIN' WHERE NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'greenhouse')\gexec
-ALTER ROLE greenhouse LOGIN PASSWORD :'pw';
-SELECT 'CREATE DATABASE greenhouse OWNER greenhouse' WHERE NOT EXISTS (SELECT 1 FROM pg_database WHERE datname = 'greenhouse')\gexec
-SQL
-  } | runuser -u postgres -- psql -X -q -v ON_ERROR_STOP=1 -d postgres >/dev/null 2>&1; then
-  die "postgres role/database setup failed; run 'sudo -u postgres psql' to inspect (output suppressed to keep the password out of logs)"
-fi
-env_set DATABASE_URL "postgres://greenhouse:${db_pw}@localhost:5432/greenhouse"
-unset db_pw
+log "step 4/7: SQLite state directory"
+env_default DB_PATH /var/lib/greenhouse-edge/greenhouse.sqlite
+install -d -m 0750 -o "$APP_USER" -g "$APP_USER" /var/lib/greenhouse-edge
 
 # ───────────── 5. build (as the invoking user, inside the checkout) ─────────────
 
@@ -334,9 +313,6 @@ fi
 
 rm -rf "$APP_ROOT/edge/dist"
 cp -R "$REPO_ROOT/edge/dist" "$APP_ROOT/edge/dist"
-# tsc does not copy .sql files. The migrator looks for dist/db/migrations first, so ship them there.
-install -d "$APP_ROOT/edge/dist/db/migrations"
-cp "$REPO_ROOT"/edge/src/db/migrations/*.sql "$APP_ROOT/edge/dist/db/migrations/"
 install -m 0644 "$REPO_ROOT/edge/package.json" "$APP_ROOT/edge/package.json"
 install -m 0644 "$REPO_ROOT/edge/pnpm-lock.yaml" "$APP_ROOT/edge/pnpm-lock.yaml"
 
@@ -356,7 +332,11 @@ log "step 7/7: migrations, units, start"
   . "$ENV_FILE"
   set +a
   cd "$APP_ROOT/edge"
-  node dist/db/migrate.js
+  if [[ -n "${DATABASE_URL:-}" && ! -e "$DB_PATH" ]]; then
+    log "importing legacy PostgreSQL database into SQLite"
+    runuser -u "$APP_USER" --preserve-environment -- node dist/db/import-postgres.js
+  fi
+  runuser -u "$APP_USER" --preserve-environment -- node dist/db/migrate.js
 )
 
 env_set PUBLIC_ORIGIN "https://${lan_ip}"
@@ -403,10 +383,11 @@ tz="$(timedatectl show -p Timezone --value 2>/dev/null || true)"
 cat <<EOF
 
 [install] done.
-  env file        : $ENV_FILE  (root, 0600; contains DATABASE_URL)
+  env file        : $ENV_FILE  (root, 0600; may contain legacy DATABASE_URL)
+  SQLite file     : $(env_get DB_PATH)
   API / dashboard : https://${lan_ip}/
   CA certificate  : /var/lib/greenhouse-caddy/caddy/pki/authorities/local/root.crt
-  create admin    : sudo sh -c 'set -a; . /etc/greenhouse/edge.env; cd /opt/greenhouse/edge; node dist/db/manage-users.js bootstrap'
+  create admin    : sudo sh -c 'set -a; . /etc/greenhouse/edge.env; cd /opt/greenhouse/edge; runuser -u greenhouse --preserve-environment -- node dist/db/manage-users.js bootstrap'
   CoAP ingest     : UDP $(env_get COAP_PORT) on [$(env_get COAP_HOST)] (sensor nodes use the Pi's Thread address)
   timezone        : ${tz:-unknown} (daily irrigation cap uses this LOCAL day; check: timedatectl)
                     change: sudo timedatectl set-timezone <Area/City>, then: sudo systemctl restart $SERVICE

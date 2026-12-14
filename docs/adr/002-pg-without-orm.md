@@ -1,6 +1,6 @@
 # ADR 002: PostgreSQL with hand-written SQL, no ORM
 
-Status: Accepted
+Status: Superseded by the move to SQLite. Edge still uses hand-written SQL. PostgreSQL is used only by the legacy import command.
 
 ## Context
 The schema is small (readings, irrigation events, commands, alarms, settings, outbox), and the

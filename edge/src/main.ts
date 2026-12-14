@@ -1,10 +1,10 @@
 /**
  * Edge entry point. Boot order:
- *   .env → config → signal handlers → db pool → migrations (bounded, retried in background) →
+ *   .env → config → signal handlers → SQLite → migrations (bounded, retried in background) →
  *   buffered repo → HTTP API → controller (bounded start) → CoAP ingest →
  *   retention job + outbox pump + DB probe timers.
  * Shutdown (SIGTERM/SIGINT, also during boot): stop accepting → controller stop → pump OFF (best
- * effort, bounded) → CoAP close → timers off → pool close → exit. Unhandled rejections are logged
+ * effort, bounded) → CoAP close → timers off → database close → exit. Unhandled rejections are logged
  * and never exit the process.
  */
 import { randomUUID } from 'node:crypto';
@@ -23,9 +23,8 @@ import { Controller } from './controller/loop.js';
 import { createCoapIngestServer, type CoapIngestServer } from './coap/server.js';
 import { BufferedRepo } from './db/buffered-repo.js';
 import { createAuthStore } from './db/auth-store.js';
-import { migrate } from './db/migrate.js';
-import { PgRepo } from './db/pg-repo.js';
-import { createPool } from './db/pool.js';
+import { migrateSqlite, openSqlite } from './db/sqlite.js';
+import { SqliteRepo } from './db/sqlite-repo.js';
 import { startRetentionJob, type RetentionJob } from './db/retention.js';
 import { createWeatherArchive } from './db/weather-archive.js';
 import { createLogger, type Logger } from './log.js';
@@ -35,7 +34,6 @@ import { startForecastJob } from './weather/forecast.js';
 
 type Config = ReturnType<typeof loadConfig>;
 
-const MIGRATE_BOOT_WAIT_MS = 15_000;
 const MIGRATE_RETRY_MS = 10_000;
 const CONTROLLER_START_DEADLINE_MS = 30_000;
 const DB_PROBE_MS = 5_000;
@@ -78,17 +76,9 @@ async function main(): Promise<void> {
   }
 
   // ───── handles shutdown releases (each may still be null if boot has not got that far) ─────
-  const pool = createPool(cfg.DATABASE_URL, cfg.DB_POOL_MAX, createLogger('db.pool'), {
-    queryTimeoutMs: cfg.DB_QUERY_TIMEOUT_MS,
-    connectTimeoutMs: cfg.DB_CONNECT_TIMEOUT_MS,
-  });
+  const db = openSqlite(cfg.DB_PATH);
   const weatherLog = createLogger('weather');
-  // A weather write cannot occupy a connection reserved for irrigation.
-  const weatherPool = cfg.WEATHER_MODE === 'disabled' ? null : createPool(cfg.DATABASE_URL, 1, weatherLog, {
-    queryTimeoutMs: cfg.DB_QUERY_TIMEOUT_MS,
-    connectTimeoutMs: cfg.DB_CONNECT_TIMEOUT_MS,
-  });
-  const weatherArchive = weatherPool === null ? null : createWeatherArchive(weatherPool);
+  const weatherArchive = cfg.WEATHER_MODE === 'disabled' ? null : createWeatherArchive(db);
   const weatherQueue = createArchiveQueue(weatherLog);
   const rainAdvisor = cfg.WEATHER_MODE === 'disabled' ? undefined : new RainAdvisor(cfg.WEATHER_MODE, (advice) => {
     if (!weatherArchive) return;
@@ -130,9 +120,7 @@ async function main(): Promise<void> {
       closeIngest: async () => {
         if (coap) await coap.close();
       },
-      closePool: async () => {
-        await Promise.all([pool.end(), weatherPool?.end()]);
-      },
+      closePool: async () => db.close(),
     },
   });
   const onSignal = (signal: string): void => {
@@ -144,41 +132,31 @@ async function main(): Promise<void> {
 
   // ───── repo stack ─────
   const settingsDefaults = bootSettingsDefaults(cfg);
-  const authStore = createAuthStore(pool);
-  const buffered = new BufferedRepo(new PgRepo(pool, { settingsDefaults }), {
+  const authStore = createAuthStore(db);
+  const buffered = new BufferedRepo(new SqliteRepo(db, { settingsDefaults }), {
     maxBuffer: cfg.DB_BUFFER_MAX,
     bus,
     log: createLogger('db.buffered'),
     settingsFallback: settingsDefaults,
   });
 
-  // ───── migrations: bounded at boot, retried in the background ─────
-  let migrating = false;
-  const migrateOnce = async (): Promise<boolean> => {
-    if (migrating) return false;
-    migrating = true;
+  const migrateOnce = (): boolean => {
     try {
-      const applied = await migrate(pool, { log: createLogger('db.migrate') });
-      log.info({ applied: applied.length }, 'schema ready');
+      const applied = migrateSqlite(db);
+      log.info({ applied: applied.length }, 'SQLite schema ready');
       return true;
     } catch (err) {
-      log.error({ err: errorMessage(err) }, 'migration failed');
+      log.error({ err: errorMessage(err) }, 'SQLite migration failed');
       return false;
-    } finally {
-      migrating = false;
     }
   };
-  const firstMigrate = await tryWithin(migrateOnce(), MIGRATE_BOOT_WAIT_MS);
-  if (shuttingDown) return;
-  if (!(firstMigrate.ok && firstMigrate.value)) {
-    log.warn('schema not confirmed at boot; continuing (readings buffer) and retrying migrations');
+  if (!migrateOnce()) {
+    log.warn('schema not confirmed at boot; continuing with readings buffer and retrying migrations');
     migrateRetry = setInterval(() => {
-      void migrateOnce().then((ok) => {
-        if (ok && migrateRetry) {
-          clearInterval(migrateRetry);
-          migrateRetry = null;
-        }
-      });
+      if (migrateOnce() && migrateRetry) {
+        clearInterval(migrateRetry);
+        migrateRetry = null;
+      }
     }, MIGRATE_RETRY_MS);
     migrateRetry.unref();
   }

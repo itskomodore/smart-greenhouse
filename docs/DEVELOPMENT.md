@@ -4,24 +4,22 @@ For engineers working on the edge service, dashboard or simulator. Read the [roo
 
 ## 1. Setup
 
-Requirements: Node 20+ (CI target: current LTS), pnpm, Postgres 14+.
+Requirements: Node 22.13+ (CI target: current LTS) and pnpm.
 
 ```bash
-createdb greenhouse
 cd edge && pnpm install
-cp .env.example .env          # set DATABASE_URL
+cp .env.example .env          # optional local settings
 pnpm dev                      # builds dashboard, then starts CoAP :5683 and HTTP :8080
 ```
 
-The default `DATABASE_URL` uses role `greenhouse`, which only exists on a Pi after `install.sh`. On a dev machine point it at your own role, for example `postgres://you@localhost:5432/greenhouse`. If the DB is unreachable the service still runs and buffers readings in memory (see 5.4).
+SQLite defaults to `./greenhouse.sqlite` relative to the edge working directory. Set `DB_PATH` to override it. For a one-time legacy import, set `DATABASE_URL` and `DB_PATH` and run `pnpm -C edge import:postgres`; the target must not exist. PostgreSQL is needed only for import.
 
 | Task | Command |
 |---|---|
 | Typecheck | `cd edge && pnpm typecheck` |
 | All edge tests | `cd edge && pnpm test` |
 | One file or pattern | `pnpm exec vitest run test/scenarios/s3` |
-| Postgres integration tests | `DATABASE_URL_TEST=postgres://... pnpm test` (skipped otherwise) |
-| Build | `cd edge && pnpm build` (outputs `dist/main.js` and `dist/dashboard`; `.sql` files are **not** copied by `tsc`, `install.sh` copies them) |
+| Build | `cd edge && pnpm build` packages the server, dashboard, and SQLite migrations under `dist/` |
 | Mock actuator | `cd edge && pnpm mock-actuator` |
 | Dashboard | Served by edge at `http://localhost:8080`; run `cd edge && pnpm build:dashboard` to rebuild assets while edge runs |
 | Checks | `cd edge && pnpm typecheck && pnpm test` (covers edge and dashboard) |
@@ -35,7 +33,7 @@ edge/src/
   main.ts             boot, wiring, graceful shutdown
   config/             schema.ts (zod env schema), index.ts (loader)
   coap/               validate.ts, normalize.ts, server.ts, mock-actuator.ts, transport.ts
-  db/                 migrate.ts, pg-repo.ts, buffered-repo.ts, pool.ts, retention.ts, migrations/
+  db/                 migrate.ts, sqlite-repo.ts, buffered-repo.ts, retention.ts, sqlite-migrations/
   rules/              decide.ts, assess.ts, index.ts   (PURE: no I/O, no clock)
   actuator/           adapter.ts, commands.ts, clock.ts, bounded.ts
   controller/         loop.ts (tick loop), alarms.ts
@@ -53,7 +51,7 @@ Files named `test-support.ts` are test helpers that live next to the code they f
 ## 3. Data flow
 
 ```
-sensor ──CoAP POST /sensor──▶ coap/server ── validate ─▶ normalize ─▶ BufferedRepo.insertReading ─▶ Postgres
+sensor ──CoAP POST /sensor──▶ coap/server ── validate ─▶ normalize ─▶ BufferedRepo.insertReading ─▶ SQLite
                                    │                                         │
                                    └──────── bus 'reading' ───────┬──────────┘
                                                                   ▼
@@ -81,7 +79,7 @@ sensor ──CoAP POST /sensor──▶ coap/server ── validate ─▶ norma
 | `actuator/adapter.ts` | **The only file with actuator paths and payload shapes.** | Retry logic. |
 | `actuator/commands.ts` | Persist-before-send, retries (`command_max_retries` total sends), expiry, idempotency, `pump_failed` latch. | Deciding when to irrigate. |
 | `controller/loop.ts` | Tick, builds `RulesState`, executes `Decision`, irrigation events, daily accounting, restart recovery, max-runtime guard. | Rule logic (calls `decide`). |
-| `db/buffered-repo.ts` | Wraps `PgRepo`. Bounded in-memory ring while DB is down, ordered flush, cached settings and alarms. | SQL. |
+| `db/buffered-repo.ts` | Wraps the SQLite repo. Bounded in-memory ring while DB is down, ordered flush, cached settings and alarms. | SQL. |
 | `api/app.ts` | Routes, auth, validation, SSE, static dashboard. | Controller internals (uses ports in `api/deps.ts`). |
 
 ## 5. Safety design (read before changing the controller)
@@ -108,10 +106,10 @@ Known open issues (from the final audit, not yet fixed; resolve before connectin
 ## 6. Testing
 
 - **Unit tests** sit beside the code (`*.test.ts`). `rules/` has table-driven, boundary and 20k-case property tests.
+- **Database tests** use temporary SQLite files or in-memory databases. Set `DATABASE_URL_TEST` to a disposable PostgreSQL database to exercise the optional legacy-import test.
 - **Scenario tests** in `edge/test/scenarios/` wire the real CoAP server, validator, rules, controller and command manager against a fake clock, `FakeActuator` and `MemRepo` (`edge/src/actuator/test-support.ts`). One file per adverse scenario: malformed payloads (S1), stale sensor (S2), actuator never acks (S3), expired command (S4), max runtime and daily cap (S5), restart mid-irrigation (S6), duplicate id (S7), DB outage (S8), soil jump (S9), OFF during start (S10), DB down after a run (S11).
 - **Rig:** `edge/test/harness/rig.ts` builds the whole stack. New scenarios should use it, advance time with `FakeClock`, and avoid real sleeps.
 - **Fault injection:** `MemRepo` supports throw and hang modes per call; `FakeActuator` scripts replies, delays and drops.
-- **Postgres tests** (`db/pg-repo.integration.test.ts`) create their own schema per run and drop it. They are skipped unless `DATABASE_URL_TEST` is set.
 - When you fix a safety bug, add a scenario that fails first.
 
 ## 7. Common changes
@@ -124,7 +122,7 @@ Known open issues (from the final audit, not yet fixed; resolve before connectin
 cd edge && for k in $(grep -hoE "^ +[A-Z][A-Z0-9_]+: " src/config/schema.ts src/config/index.ts | tr -d " :" | sort -u); do grep -qE "^#? ?$k=" .env.example || echo MISSING $k; done
 ```
 
-**Add a migration.** Add `edge/src/db/migrations/00N_name.sql` (plain SQL, applied in order inside a transaction, recorded in `schema_migrations`). Never edit an applied migration. If you add a `Repo` method, implement it in `PgRepo` and `BufferedRepo` and `MemRepo` (`actuator/test-support.ts`).
+**Add a migration.** Add `edge/src/db/sqlite-migrations/00N_name.sql` (plain SQL, applied in order inside a transaction, recorded in `schema_migrations`). Never edit an applied migration. If you add a `Repo` method, implement it in `SqliteRepo` and `BufferedRepo` and `MemRepo` (`actuator/test-support.ts`).
 
 **Add an API endpoint.** Add the route in `api/app.ts`, a Zod schema in `api/validation.ts`, and a test with `fastify.inject`. Apply the required session role and check the origin on writes. Return errors as `{error, message}`. Update `API.md` and `edge/dashboard/src/types.ts`.
 
@@ -162,9 +160,9 @@ pnpm tsx sensor-sim.ts --mode garbage --count 20                                
 
 | Symptom | Likely cause |
 |---|---|
-| "Database unreachable; readings are buffered in memory" | Wrong role or URL in `edge/.env`, or Postgres is not running. Readings flush in order once it recovers. |
+| "Database unreachable; readings are buffered in memory" | Check SQLite path, disk space and directory permissions. Readings flush in order once it recovers. |
 | Dashboard shows "stale" | No reading within `stale_timeout_s`; check the simulator or sensor target. |
 | Pump never starts | Pump state `unknown` (actuator unreachable), sensor stale, inside `min_interval_s`, daily cap hit, or DB down. The decision reason is logged. |
 | Sensor target shows "interface not found" | No `wpan0` on this machine; set `THREAD_IFACE` or run the OTBR. |
 | `401 unauthorized` | Sign in again if the session expired or was revoked. |
-| `503 auth_unavailable` | Check PostgreSQL connectivity and migrations. |
+| `503 auth_unavailable` | Check SQLite path, permissions and migrations. |

@@ -32,9 +32,8 @@ export const EnvSchema = z.object({
   ACTUATOR_PORT: z.coerce.number().int().default(5684),
   ACTUATOR_TIMEOUT_MS: z.coerce.number().int().default(3000),
 
-  // Postgres
-  DATABASE_URL: z.string().default('postgres://greenhouse@localhost:5432/greenhouse'),
-  DB_POOL_MAX: z.coerce.number().int().default(4),
+  // Relative database paths resolve from the edge working directory.
+  DB_PATH: z.string().trim().min(1).default('greenhouse.sqlite'),
   DB_BUFFER_MAX: z.coerce.number().int().default(5000), // in-memory readings while DB down
 
   // Normalization boot defaults (DB settings override after calibration)

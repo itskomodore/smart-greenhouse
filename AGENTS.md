@@ -2,13 +2,13 @@
 
 ## Project Structure
 
-- `edge/src/` contains the Node.js service for CoAP ingest, PostgreSQL storage, irrigation control, and the Fastify API. SQL migrations live in `edge/src/db/migrations/`.
+- `edge/src/` contains the Node.js service for CoAP ingest, SQLite storage, irrigation control, and the Fastify API. SQL migrations live in `edge/src/db/sqlite-migrations/`.
 - `edge/dashboard/src/` contains the React dashboard. UI components live in `components/`, with API, live state, and formatting helpers in `lib/`. `sim/` generates CoAP sensor readings.
 - `firmware/sensor/` and `firmware/sensor-2/` contain ESP-IDF projects. Firmware illustrations live in `firmware/sensor-2/image/`. `deploy/` holds Raspberry Pi installation and systemd files. See [the development guide](docs/DEVELOPMENT.md) for architecture and setup.
 
 ## Build and Run
 
-Use Node.js 20+, pnpm, and PostgreSQL 14+ for local database work. Run `pnpm install` in each package you use.
+Use Node.js 22.13+ and pnpm. Run `pnpm install` in each package you use.
 
 - `cd edge && pnpm install && pnpm dev` builds the dashboard, then starts CoAP on UDP 5683 and HTTP on port 8080. Run `pnpm mock-actuator` in a second edge terminal to simulate the pump.
 - The edge serves the dashboard at port 8080. Run `cd edge && pnpm build:dashboard` to rebuild its assets while edge is running.
@@ -21,7 +21,7 @@ Use two-space indentation in TypeScript and four spaces in firmware C. Use stric
 
 ## Testing
 
-Run `cd edge && pnpm typecheck && pnpm test` to check edge and dashboard. Vitest unit tests use colocated `*.test.ts` files. Put adverse irrigation regressions in `edge/test/scenarios/` using the shared rig and fake clock. Set `DATABASE_URL_TEST` to run the PostgreSQL integration suite.
+Run `cd edge && pnpm typecheck && pnpm test` to check edge and dashboard. Vitest unit tests use colocated `*.test.ts` files. Put adverse irrigation regressions in `edge/test/scenarios/` using the shared rig and fake clock.
 
 ## Commits and Pull Requests
 

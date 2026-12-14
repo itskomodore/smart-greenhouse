@@ -3,15 +3,16 @@
   "version": "0.1.0",
   "private": true,
   "type": "module",
-  "engines": { "node": ">=20" },
+  "engines": { "node": ">=22.13" },
   "scripts": {
-    "build": "tsc -p tsconfig.build.json && pnpm build:dashboard",
+    "build": "tsc -p tsconfig.build.json && node -e \"require('node:fs').cpSync('src/db/sqlite-migrations', 'dist/db/sqlite-migrations', { recursive: true })\" && pnpm build:dashboard",
     "build:dashboard": "vite build --config dashboard/vite.config.ts",
     "typecheck": "tsc --noEmit && tsc -p dashboard/tsconfig.json",
     "start": "node dist/main.js",
     "dev": "pnpm build:dashboard && tsx watch src/main.ts",
     "test": "vitest run",
     "migrate": "tsx src/db/migrate.ts",
+    "import:postgres": "tsx src/db/import-postgres.ts",
     "mock-actuator": "tsx src/coap/mock-actuator.ts"
   },
   "dependencies": {

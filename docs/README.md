@@ -25,11 +25,11 @@ calibration · safety model · swapping the actuator adapter · limitations · A
                                             │  │ controller ─▶ rules engine decide() (pure)   │ │
                                             │  │   │  command lifecycle: persist, send, retry  │ │
                                             │  │   │  (3 tries, expiry, idempotent id)        │ │
-                                            │  │   ├─▶ buffered repo ─▶ pg (bounded queries)  │ │
+                                            │  │   ├─▶ buffered repo ─▶ SQLite                 │ │
                                             │  │   │      └ in-memory ring when DB is down    │ │
                                             │  │   └─▶ actuator adapter ─ CoAP PUT /pump ──┐  │ │
                                             │  └──────────────────────────────────────────┼──┘ │
-                                            │  PostgreSQL (local)                          │    │
+                                            │  SQLite (local)                              │    │
                                             └──────────────────────────────────────────────┼────┘
                                                                                            ▼
                                                               Pump actuator (separate device, assumed API)
@@ -45,7 +45,7 @@ Process and memory: one Node process (`dist/main.js`), `--max-old-space-size=160
 
 Code map (`edge/src`): `main.ts` (boot and shutdown), `coap/` (ingest and mock actuator),
 `actuator/` (adapter and command lifecycle), `rules/` (pure decision), `controller/` (the loop),
-`db/` (pg repo, buffered repo, migrations, retention), `api/` (HTTP, SSE), `cloud/` (outbox,
+`db/` (SQLite repo, buffered repo, migrations, retention), `api/` (HTTP, SSE), `cloud/` (outbox,
 gateway stub), `config/` (env schema). `edge/dashboard/src/` is the Vite React app. `sim/` is a fake sensor.
 `deploy/` holds the installer, units and journald drop-in.
 
@@ -73,34 +73,24 @@ connection after the first install, except the apt and NodeSource steps (run the
 
 ## 3. Quickstart (development)
 
-Requirements: Node 20 or newer (LTS recommended), pnpm via corepack (`corepack enable pnpm`),
-PostgreSQL 14 or newer on localhost. `jq` is used for pretty-printing in the runbook (optional).
-
-### 3.1 PostgreSQL
-
-```sh
-sudo apt install -y postgresql
-sudo -u postgres psql -c "CREATE ROLE greenhouse LOGIN PASSWORD 'devpass'"
-sudo -u postgres createdb -O greenhouse greenhouse
-```
-
-Use a real password in anything you share. The integration test reads `DATABASE_URL_TEST` if set.
+Requirements: Node 22.13 or newer and pnpm via corepack (`corepack enable pnpm`).
+SQLite is built into Node. `jq` is optional for the runbook.
 
 ### 3.2 Edge service
 
 ```sh
 cd edge
 pnpm install
-cp .env.example .env            # then set NODE_ENV=development and DATABASE_URL
+cp .env.example .env            # optional local settings
 pnpm dev                        # builds dashboard, runs migrations, starts CoAP :5683 and HTTP :8080
 ```
 
-Create the first administrator from `edge/` with `pnpm exec tsx src/db/manage-users.ts bootstrap`. The command loads the same local configuration as Edge and respects any `DATABASE_URL` exported in the shell. Passwords are prompted without echo. The `.env` file is gitignored.
+Create the first administrator from `edge/` with `pnpm exec tsx src/db/manage-users.ts bootstrap`. The command loads the same local configuration as Edge and respects any `DB_PATH` exported in the shell. Passwords are prompted without echo. The `.env` file is gitignored.
 
 Open the dashboard at `http://localhost:8080`. While edge is running, `cd edge && pnpm build:dashboard`
 rebuilds the UI. Reload the page to see changes. Run `pnpm typecheck && pnpm test` from `edge/`
 to check both edge and dashboard. `pnpm build` outputs `dist/main.js` and
-`dist/dashboard`; `.sql` files are copied by the installer. The static asset directory defaults
+`dist/dashboard` and packages the SQLite migrations. The static asset directory defaults
 to `dist/dashboard` and can be overridden with `DASHBOARD_DIR`.
 
 ### 3.3 Mock actuator
@@ -153,14 +143,16 @@ sudo ./deploy/install.sh --http-host 192.168.1.50 --actuator-host 192.168.1.60
 
 What the installer does, in order: apt packages, NodeSource Node LTS (`NODE_MAJOR`, default 24),
 pnpm via corepack, the `greenhouse` system user, `/etc/greenhouse/edge.env` (0600, root), the
-`greenhouse` PostgreSQL role and database with a generated password, a build of edge including the
+a SQLite state directory and DB path, a build of edge including the
 dashboard from this checkout, a runtime tree in `/opt/greenhouse` (dist, migrations, production
 dependencies), migrations, the systemd units, the journald drop-in, then enable,
 start and a `/healthz` check.
 
 It is idempotent. Re-run it after `git pull` to upgrade. It refuses to run as a non-root user. It
-never prints a secret. The DB password is stored in `/etc/greenhouse/edge.env`.
-The installer adds missing keys and migrates the old dashboard path to the integrated build. It preserves custom dashboard paths and existing credentials.
+never prints a secret. An existing legacy `DATABASE_URL` is preserved in `/etc/greenhouse/edge.env`.
+The installer adds missing keys and migrates the old dashboard path to the integrated build. It preserves custom dashboard paths and existing credentials. If a legacy `DATABASE_URL` exists and the SQLite target does not, it copies a PostgreSQL snapshot into SQLite. If import fails, installation stops and the PostgreSQL data remains intact. Users keep their passwords and sign in again after the import. The importer refuses to overwrite an existing target.
+
+For a local import, stop Edge, set `DATABASE_URL` and `DB_PATH`, then run `pnpm -C edge import:postgres`. The production default is `/var/lib/greenhouse-edge/greenhouse.sqlite`. Custom paths must be writable by `greenhouse` and permitted by systemd hardening.
 
 ### HTTPS and first administrator
 
@@ -185,7 +177,8 @@ then sign in. The password must be 5–128 characters. The CLI prompts without e
 |---|---|---|---|
 | `/opt/greenhouse/edge` | root | 0755 | `dist/`, `node_modules/` (prod), `package.json`, lockfile |
 | `/opt/greenhouse/edge/dist/dashboard` | root | 0755 | dashboard build, served by edge by default |
-| `/etc/greenhouse/edge.env` | root | 0600 | every edge setting, `DATABASE_URL` (secret) |
+| `/etc/greenhouse/edge.env` | root | 0600 | edge settings; legacy `DATABASE_URL` may contain a secret |
+| `/var/lib/greenhouse-edge/greenhouse.sqlite` | greenhouse | 0600 | SQLite database (default) |
 | `/etc/systemd/system/greenhouse-edge.service` | root | 0644 | the unit |
 | `/etc/systemd/journald.conf.d/greenhouse.conf` | root | 0644 | journal caps |
 
@@ -230,7 +223,7 @@ in `/etc/default/ufw` (`IPV6=yes`), or the CoAP rule will not match.
 ### 4.4 Units
 
 - `greenhouse-edge.service`: runs as `greenhouse`, `Restart=always`, `RestartSec=2`,
-  `After=network-online.target postgresql.service`. `TimeoutStopSec=25` leaves room for the app's
+  `After=network-online.target`. `TimeoutStopSec=25` leaves room for the app's
   20 s shutdown limit (pump OFF). `MemoryMax=300M`, `NODE_OPTIONS=--max-old-space-size=160`.
   Hardened: `NoNewPrivileges`, `ProtectSystem=strict`, `ProtectHome`, `PrivateTmp`, no
   capabilities, and an address-family allow-list. `MemoryDenyWriteExecute` is off on purpose
@@ -248,7 +241,7 @@ Run health checks on the Pi. API data requires a signed-in session; use the dash
 ### 5.1 Status
 
 ```sh
-systemctl status greenhouse-edge postgresql --no-pager
+systemctl status greenhouse-edge --no-pager
 curl -s http://127.0.0.1:8080/healthz                          # {"ok":true}
 ```
 
@@ -284,24 +277,26 @@ the dashboard. The pump state should move to `off`.
 
 ### 5.4 Backup and restore
 
-```sh
-# backup (run as the postgres superuser, custom format, compressed)
-sudo -u postgres pg_dump -Fc greenhouse | sudo tee /var/backups/greenhouse-$(date +%F).dump >/dev/null
-sudo chmod 0600 /var/backups/greenhouse-*.dump
-```
-
-Copy the dump off the Pi. It contains the full history, and it contains no secrets.
+Stop the edge and wait for a clean shutdown before copying the database. This example uses the
+default `DB_PATH`; use your configured path if different. The backup contains account password hashes
+and application data, so keep it private.
 
 ```sh
-# restore (destructive; stop the edge first)
 sudo systemctl stop greenhouse-edge
-sudo -u postgres dropdb greenhouse
-sudo -u postgres createdb -O greenhouse greenhouse
-sudo -u postgres pg_restore -d greenhouse --no-owner --role=greenhouse /var/backups/greenhouse-YYYY-MM-DD.dump
+sudo install -m 0600 -o root -g root /var/lib/greenhouse-edge/greenhouse.sqlite /var/backups/greenhouse.sqlite
 sudo systemctl start greenhouse-edge
 ```
 
-`install.sh` does not back up. Schedule the dump yourself, for example with a root cron entry.
+Copy the backup off the Pi securely. To restore, stop the edge, replace the database with the backup,
+restore ownership, then restart:
+
+```sh
+sudo systemctl stop greenhouse-edge
+sudo install -m 0600 -o greenhouse -g greenhouse /var/backups/greenhouse.sqlite /var/lib/greenhouse-edge/greenhouse.sqlite
+sudo systemctl start greenhouse-edge
+```
+
+`install.sh` does not back up; schedule backups yourself.
 
 ### 5.5 Retention
 
@@ -319,8 +314,8 @@ sudo systemctl start greenhouse-edge
 On the Pi, use the root console to create the first administrator or reset a user's password:
 
 ```sh
-sudo sh -c 'set -a; . /etc/greenhouse/edge.env; cd /opt/greenhouse/edge; node dist/db/manage-users.js bootstrap'
-sudo sh -c 'set -a; . /etc/greenhouse/edge.env; cd /opt/greenhouse/edge; node dist/db/manage-users.js reset'
+sudo sh -c 'set -a; . /etc/greenhouse/edge.env; cd /opt/greenhouse/edge; runuser -u greenhouse --preserve-environment -- node dist/db/manage-users.js bootstrap'
+sudo sh -c 'set -a; . /etc/greenhouse/edge.env; cd /opt/greenhouse/edge; runuser -u greenhouse --preserve-environment -- node dist/db/manage-users.js reset'
 ```
 
 The CLI prompts for username and password; passwords are not echoed or passed in arguments.
@@ -339,8 +334,8 @@ The installer stops the service (pump OFF) before it swaps files, runs pending m
 restarts and checks `/healthz`. The pump is off while the service is down, so avoid upgrading during
 a watering run. `/etc/greenhouse/edge.env` is kept across upgrades, and a new setting missing from it
 uses its default. Migrations are forward-only. To roll back the code, check out the
-old commit and re-run the installer. To roll back the schema, restore the pre-upgrade dump (section
-5.4). Take a dump before any upgrade that includes a new migration.
+old commit and re-run the installer. To roll back the schema, restore the pre-upgrade backup (section
+5.4). Take a backup before any upgrade that includes a new migration.
 
 ### 5.8 Common failures
 
@@ -348,7 +343,7 @@ old commit and re-run the installer. To roll back the schema, restore the pre-up
 |---|---|---|
 | `invalid configuration` in the log | a bad or missing env key | the log lists every bad key; fix `/etc/greenhouse/edge.env` |
 | `schema not confirmed at boot` | DB down or migration failed | `journalctl` for the migration error; the migrator retries every 10 s |
-| `db: false`, starts refused | DB unreachable | `systemctl status postgresql`; the edge resumes on its own |
+| `db: false`, starts refused | DB unreachable | check SQLite path, disk space and permissions; the edge resumes on its own |
 | pump `unknown` for long | actuator unreachable or unconfirmed OFF | check the actuator; the OFF is re-sent with backoff up to 60 s |
 | commands `failed` `refused: sensor stale` | no reading within `stale_timeout_s` | check sensor power and Thread route |
 | `409 daily_cap_reached` on a manual start | daily budget used, or DB down (see limitations) | check `daily_runtime_s` in `/api/status` |
@@ -410,7 +405,7 @@ table and can be changed through `PUT /api/settings` within the API's validation
 | Manual ON | API + rules | `duration_s` 1..`max_run_s` | non-numeric `400`; a number is clamped to 1..`max_run_s`, then to the remaining daily budget |
 | Restart recovery | controller boot | — | pump starts UNKNOWN. A safe OFF is sent if an open event, a pump-on record, or an unreadable DB state is found. Open events are closed as `aborted` |
 | Shutdown | `main.ts` | 20 s hard limit | no new starts; pump OFF sent (1.5 s send, 3 s wait for confirmation); pool closed |
-| DB down | buffered repo + controller | `DB_QUERY_TIMEOUT_MS` 5000 | new starts refused (`db_unavailable`); readings buffered in RAM; pump OFF path does not depend on the DB |
+| DB down | buffered repo + controller | SQLite availability | new starts refused (`db_unavailable`); readings buffered in RAM; pump OFF path does not depend on the DB |
 
 Shutdown and DB-down details:
 

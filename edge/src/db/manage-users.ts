@@ -4,8 +4,7 @@ import { loadDbConfig, loadDotEnv } from '../config/index.js';
 import { hashPassword } from '../api/password.js';
 import { createLogger } from '../log.js';
 import { createAuthStore } from './auth-store.js';
-import { migrate } from './migrate.js';
-import { createPool } from './pool.js';
+import { migrateSqlite, openSqlite } from './sqlite.js';
 
 async function prompt(label: string, secret = false): Promise<string> {
   if (!process.stdin.isTTY) throw new Error('An interactive terminal is required');
@@ -36,13 +35,11 @@ async function main(): Promise<void> {
   if (password.length < 5 || password.length > 128) throw new Error('Password must be 5–128 characters');
   if (password !== confirmation) throw new Error('Passwords do not match');
 
-  const log = createLogger('db.manage-users');
-  const pool = createPool(cfg.DATABASE_URL, cfg.DB_POOL_MAX, log, {
-    queryTimeoutMs: cfg.DB_QUERY_TIMEOUT_MS, connectTimeoutMs: cfg.DB_CONNECT_TIMEOUT_MS,
-  });
+  const db = openSqlite(cfg.DB_PATH);
   try {
-    await migrate(pool, { log });
-    const store = createAuthStore(pool);
+    const applied = migrateSqlite(db);
+    if (applied.length > 0) createLogger('db.manage-users').info({ applied: applied.length }, 'SQLite schema ready');
+    const store = createAuthStore(db);
     const passwordHash = await hashPassword(password);
     if (command === 'bootstrap') {
       await store.bootstrapAdmin(username, passwordHash);
@@ -54,7 +51,7 @@ async function main(): Promise<void> {
       process.stdout.write('Password reset; user must change it at next sign-in.\n');
     }
   } finally {
-    await pool.end();
+    db.close();
   }
 }
 

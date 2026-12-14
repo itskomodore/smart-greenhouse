@@ -152,7 +152,7 @@ export class FakeRepo implements ApiRepo {
     return rows.reduce<Reading | null>((best, r) => (best === null || r.ts > best.ts ? r : best), null);
   }
 
-  /** Newest `limit` rows in range, ascending (mirrors PgRepo). */
+  /** Newest `limit` rows in range, ascending (mirrors the SQLite repository). */
   async readings(q: { from?: string; to?: string; limit?: number; node_id?: string }): Promise<Reading[]> {
     this.guard();
     const limit = Math.min(q.limit ?? 1000, 5000);

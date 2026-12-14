@@ -6,7 +6,7 @@ A battery-powered ESP32-C6 sensor node reports over Thread every 5 minutes. An *
 
 ```
  ESP32-C6 sensor ──CoAP/Thread──▶ OTBR (Pi) ──▶ ┌─────────── edge (Node.js) ───────────┐
- {"t","rh","light","soil"}                      │ CoAP ingest → Postgres               │
+ {"t","rh","light","soil"}                      │ CoAP ingest → SQLite                 │
                                                 │ rules engine → command manager ──────┼─CoAP─▶ ESP32 actuator ─▶ pump
  Browser (LAN) ◀── HTTPS + SSE ──────────────────┤ Fastify API + dashboard (static)     │
                                                 └──────────────────────────────────────┘
@@ -16,7 +16,7 @@ A battery-powered ESP32-C6 sensor node reports over Thread every 5 minutes. An *
 
 | Path | What |
 |---|---|
-| [edge/](edge/) | Edge service: CoAP ingest, Postgres, rules engine, actuator client, HTTP API |
+| [edge/](edge/) | Edge service: CoAP ingest, SQLite, rules engine, actuator client, HTTP API |
 | [edge/dashboard/src/](edge/dashboard/src/) | React + Vite + uPlot dashboard, built to static files, no CDN |
 | [sim/](sim/) | Sensor simulator (normal, drying, stuck, garbage) |
 | [deploy/](deploy/) | systemd units, `install.sh` for Raspberry Pi OS, journald config |
@@ -27,14 +27,12 @@ The Thread border router (OTBR) and the cloud sync are out of scope for the edge
 
 ## Quick start (development)
 
-Needs Node 20+, pnpm, and a local Postgres.
+Needs Node 22.13+ and pnpm. SQLite is built into Node.
 
 ```bash
-createdb greenhouse
-
 # edge/.env
 #   NODE_ENV=development
-#   DATABASE_URL=postgres://localhost:5432/greenhouse
+#   DB_PATH=./greenhouse.sqlite
 
 cd edge && pnpm install && pnpm dev            # builds dashboard; CoAP :5683, HTTP :8080, migrations run at boot
 cd edge && pnpm mock-actuator                  # fake pump on :5684 (MOCK_NEVER_ACK=1 to test failures)
@@ -43,13 +41,12 @@ cd sim && pnpm install && pnpm tsx sensor-sim.ts --host 127.0.0.1 --port 5683 --
 
 Open the dashboard at `http://localhost:8080`. While edge is running, use `cd edge && pnpm build:dashboard` to rebuild dashboard assets, then reload the page.
 
-Create the first administrator with `pnpm -C edge exec tsx src/db/manage-users.ts bootstrap`, then sign in. The command uses the same `DATABASE_URL` as Edge, with shell settings taking precedence over `edge/.env`.
+Create the first administrator with `pnpm -C edge exec tsx src/db/manage-users.ts bootstrap`, then sign in. The command uses the same `DB_PATH` as Edge, with shell settings taking precedence over `edge/.env`.
 
 ## Tests
 
 ```bash
 cd edge && pnpm typecheck && pnpm test          # covers edge and dashboard
-DATABASE_URL_TEST=postgres://... pnpm test      # also runs the Postgres integration tests
 ```
 
 The scenarios in `edge/test/scenarios/` cover: malformed or out-of-range payloads, sensor silent past the stale timeout, actuator that never acknowledges, command expired before delivery, max runtime and daily cap, restart mid-irrigation, duplicate command id, DB outage, implausible soil jumps, and a manual OFF during an in-progress start.
@@ -60,7 +57,7 @@ The scenarios in `edge/test/scenarios/` cover: malformed or out-of-range payload
 sudo ./deploy/install.sh --http-host <pi-lan-ip> --actuator-host <actuator-ip>
 ```
 
-Installs Node, pnpm, Postgres and Caddy, creates the database, builds and stages the app under `/opt/greenhouse`, and starts the edge and HTTPS services. Trust the local CA and create an administrator as described in the deployment guide. It is safe to re-run to upgrade. The firewall and timezone are not changed; the script prints examples. Details, runbook, backup and rollback are in [docs/README.md](docs/README.md).
+Installs Node, pnpm and Caddy, creates the SQLite database, builds and stages the app under `/opt/greenhouse`, and starts the edge and HTTPS services. Trust the local CA and create an administrator as described in the deployment guide. It is safe to re-run to upgrade. The firewall and timezone are not changed; the script prints examples. Details, runbook, backup and rollback are in [docs/README.md](docs/README.md).
 
 ### Update a deployed Pi
 
@@ -74,10 +71,10 @@ sudo ./deploy/install.sh        # no flags needed; keeps the same secrets and se
 
 The installer stops the service first (which sends a pump OFF), rebuilds edge and the dashboard, serves dashboard assets from `/opt/greenhouse/edge/dist/dashboard` by default, runs pending migrations, restarts the service and checks `/healthz`. A custom `DASHBOARD_DIR` is respected. The pump is off while the service is down, so avoid upgrading during a watering run.
 
-- Back up before an upgrade that adds a migration (`pg_dump greenhouse > backup.sql`). Migrations only go forward.
+- Back up before an upgrade that adds a migration (see [backup instructions](docs/README.md#54-backup-and-restore)). Migrations only go forward.
 - Edits to `/etc/greenhouse/edge.env` survive upgrades. A new setting you have not added to that file uses its default.
-- Roll back with `git checkout <old-commit>` and re-run the installer. If the older release built the dashboard separately, restore its installer default `DASHBOARD_DIR=/opt/greenhouse/dashboard/dist` before running the older installer. Restore the dump to roll back the schema too.
-- Never commit `edge/.env`; it holds database credentials (it is git-ignored, but check `git status`).
+- Roll back with `git checkout <old-commit>` and re-run the installer. If the older release built the dashboard separately, restore its installer default `DASHBOARD_DIR=/opt/greenhouse/dashboard/dist` before running the older installer. Restore the backup to roll back the schema too.
+- Never commit `edge/.env`; it may hold legacy database credentials (it is git-ignored, but check `git status`).
 
 ## How it behaves
 

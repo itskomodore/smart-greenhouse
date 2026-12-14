@@ -1,7 +1,7 @@
 [Unit]
 Description=Greenhouse edge controller (sensor ingest, rules engine, pump actuator)
 Wants=network-online.target
-After=network-online.target postgresql.service
+After=network-online.target
 # Never give up restarting: the app refuses unsafe starts itself (see docs/README.md, safety model).
 StartLimitIntervalSec=0
 
@@ -11,7 +11,7 @@ User=greenhouse
 Group=greenhouse
 WorkingDirectory=/opt/greenhouse/edge
 # Root-owned, 0600. systemd reads it as root before dropping privileges.
-# install.sh writes it; it holds DATABASE_URL (secret). Never commit it.
+# install.sh writes it; it may hold legacy DATABASE_URL (secret). Never commit it.
 EnvironmentFile=/etc/greenhouse/edge.env
 Environment=NODE_OPTIONS=--max-old-space-size=160
 ExecStart=/usr/bin/node dist/main.js
@@ -35,7 +35,7 @@ MemoryMax=300M
 TasksMax=64
 
 # Hardening. The service needs: read /opt/greenhouse, write nothing except its StateDirectory,
-# UDP/TCP over IPv4/IPv6 and AF_UNIX (postgres socket, DNS). No capabilities (ports >= 1024).
+# UDP/TCP over IPv4/IPv6 and AF_UNIX (DNS). No capabilities (ports >= 1024).
 NoNewPrivileges=yes
 ProtectSystem=strict
 ProtectHome=yes

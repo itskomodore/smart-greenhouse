@@ -1,45 +1,75 @@
 import { randomUUID } from 'node:crypto';
+import { mkdtempSync, rmSync, statSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import pg, { type Pool } from 'pg';
+import type { DatabaseSync } from 'node:sqlite';
+import { openSqlite, migrateSqlite, sqliteTransaction } from './sqlite.js';
 import { createLogger } from '../log.js';
 import { SETTINGS_DEFAULTS, type Command, type Reading } from '../types.js';
-import { migrate } from './migrate.js';
-import { PgRepo } from './pg-repo.js';
+import { SqliteRepo } from './sqlite-repo.js';
 import { runRetention } from './retention.js';
-
-/**
- * Runs only when DATABASE_URL_TEST is set. Each run gets its own schema
- * (dropped at the end), so it never touches existing tables in that database.
- */
-const URL_TEST = process.env.DATABASE_URL_TEST;
 
 function reading(node: string, iso: string, soil = 2000): Reading {
   return { node_id: node, ts: iso, t: 21.5, rh: 55, light_raw: 800, soil_raw: soil, soil_pct: 42, light_pct: 19.5 };
 }
 
-describe.skipIf(!URL_TEST)('PgRepo (integration)', () => {
-  let admin: Pool;
-  let pool: Pool;
-  let repo: PgRepo;
-  const schema = `gh_test_${randomUUID().replace(/-/g, '').slice(0, 12)}`;
+describe('SqliteRepo (integration)', () => {
+  let db: DatabaseSync;
+  let repo: SqliteRepo;
   const silent = createLogger('test', 'silent');
 
-  beforeAll(async () => {
-    admin = new pg.Pool({ connectionString: URL_TEST });
-    await admin.query(`CREATE SCHEMA "${schema}"`);
-    pool = new pg.Pool({ connectionString: URL_TEST, options: `-c search_path=${schema}` });
-    await migrate(pool, { log: silent });
-    repo = new PgRepo(pool, { settingsDefaults: { ...SETTINGS_DEFAULTS, soil_dry_raw: 3100 } });
+  beforeAll(() => {
+    db = openSqlite(':memory:');
+    expect(migrateSqlite(db)).toEqual(['001_init.sql']);
+    repo = new SqliteRepo(db, { settingsDefaults: { ...SETTINGS_DEFAULTS, soil_dry_raw: 3100 } });
   });
 
-  afterAll(async () => {
-    await pool?.end();
-    await admin?.query(`DROP SCHEMA IF EXISTS "${schema}" CASCADE`);
-    await admin?.end();
+  afterAll(() => db.close());
+
+  it('migrate is idempotent', () => {
+    expect(migrateSqlite(db)).toEqual([]);
   });
 
-  it('migrate is idempotent', async () => {
-    expect(await migrate(pool, { log: silent })).toEqual([]);
+  it('database defaults use canonical timestamps and integer booleans', () => {
+    db.prepare("INSERT INTO auth_users (id,username,role,password_hash) VALUES ('id','user','admin','hash')").run();
+    expect(db.prepare("SELECT disabled,must_change_password FROM auth_users WHERE id='id'").get()).toMatchObject({ disabled: 0, must_change_password: 1 });
+    db.prepare("INSERT INTO outbox (kind,payload) VALUES ('default-test','{}')").run();
+    expect(db.prepare("SELECT ts FROM outbox WHERE kind='default-test'").get()?.ts).toMatch(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/);
+    db.prepare("DELETE FROM outbox WHERE kind='default-test'").run();
+  });
+
+  it('creates private database files and fails fast when another writer holds a lock', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'greenhouse-sqlite-'));
+    let first: DatabaseSync | undefined;
+    let second: DatabaseSync | undefined;
+    try {
+      const path = join(dir, 'nested', 'data.sqlite');
+      first = openSqlite(path);
+      expect(statSync(path).mode & 0o777).toBe(0o600);
+      migrateSqlite(first);
+      second = openSqlite(path);
+      first.exec('BEGIN IMMEDIATE');
+      expect(() => second!.exec('BEGIN IMMEDIATE')).toThrow();
+      first.exec('ROLLBACK');
+    } finally {
+      second?.close();
+      first?.close();
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it('rolls back failed transactions and never reuses generated IDs', () => {
+    expect(() => sqliteTransaction(db, () => {
+      db.prepare("INSERT INTO outbox (kind,payload) VALUES ('rollback','{}')").run();
+      throw new Error('abort');
+    })).toThrow('abort');
+    expect(db.prepare("SELECT * FROM outbox WHERE kind='rollback'").get()).toBeUndefined();
+    const first = Number(db.prepare("INSERT INTO outbox (kind,payload) VALUES ('sequence','{}')").run().lastInsertRowid);
+    db.prepare('DELETE FROM outbox WHERE id=?').run(first);
+    const next = Number(db.prepare("INSERT INTO outbox (kind,payload) VALUES ('sequence','{}')").run().lastInsertRowid);
+    expect(next).toBeGreaterThan(first);
+    db.prepare("DELETE FROM outbox WHERE kind='sequence'").run();
   });
 
   it('ping is true', async () => {
