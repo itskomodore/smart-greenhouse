@@ -1,5 +1,8 @@
+import type { Reading, Settings, CommandType, CommandState, Trigger, Command, PumpState, IrrigationResult, IrrigationEvent, AlarmCode, Alarm, SseEvent } from './contracts/telemetry.js';
+export type { Reading, Settings, CommandType, CommandState, Trigger, Command, PumpState, IrrigationResult, IrrigationEvent, AlarmCode, Alarm, SseEvent } from './contracts/telemetry.js';
+
 /**
- * SHARED CONTRACTS. Supervisor-owned. Agents import, never edit.
+ * Edge internal types and re-exports of shared wire contracts.
  * Time: epoch ms (number) inside pure logic; ISO-8601 UTC strings at DB/API edge.
  */
 
@@ -14,39 +17,11 @@ export interface SensorPayload {
   soil: number;  // raw ADC int 0..4095
 }
 
-export interface Reading {
-  id?: number;
-  node_id: string;
-  ts: string;         // ISO UTC, server receipt time
-  t: number;
-  rh: number;
-  light_raw: number;
-  soil_raw: number;
-  soil_pct: number;   // 0..100
-  light_pct: number;  // 0..100
-}
-
 export type ValidationResult =
   | { ok: true; value: SensorPayload }
   | { ok: false; error: string };
 
 // ───────────── Settings (DB `settings` table, key -> JSON value) ─────────────
-
-export interface Settings {
-  low_threshold: number;        // % soil; start below
-  high_threshold: number;       // % soil; stop at/above
-  max_run_s: number;            // per-run cap (also sent to actuator)
-  daily_max_s: number;          // total pump seconds per local day
-  min_interval_s: number;       // min gap between irrigation END and next auto START
-  command_expiry_s: number;     // command TTL
-  command_max_retries: number;  // delivery attempts before failed
-  stale_timeout_s: number;      // sensor silent => alarm + no auto
-  max_soil_jump_pct: number;    // |Δsoil_pct| between consecutive readings above this => ignore
-  auto_enabled: boolean;
-  soil_dry_raw: number;         // calibration
-  soil_wet_raw: number;
-  retention_days: number;
-}
 
 export const SETTINGS_DEFAULTS: Settings = {
   low_threshold: 30,
@@ -65,57 +40,6 @@ export const SETTINGS_DEFAULTS: Settings = {
 };
 
 // ───────────── Commands ─────────────
-
-export type CommandType = 'pump_on' | 'pump_off' | 'pump_query';
-export type CommandState = 'pending' | 'sent' | 'acked' | 'failed' | 'expired';
-export type Trigger = 'auto' | 'manual' | 'recovery';
-
-export interface Command {
-  id: string;              // uuid v4; idempotency key (same id => same effect)
-  ts: string;              // ISO created
-  type: CommandType;
-  state: CommandState;
-  expires_at: string;      // ISO; never execute/send after this
-  ack_ts: string | null;
-  max_s: number | null;    // runtime limit sent to actuator (pump_on only)
-  attempts: number;
-  trigger: Trigger;
-  reason: string;
-  last_error: string | null;
-}
-
-export type PumpState = 'on' | 'off' | 'unknown';
-
-// ───────────── Irrigation events ─────────────
-
-export type IrrigationResult = 'running' | 'completed' | 'stopped' | 'failed' | 'aborted';
-
-export interface IrrigationEvent {
-  id?: number;
-  ts_start: string;
-  ts_end: string | null;
-  trigger: 'auto' | 'manual';
-  reason: string;
-  result: IrrigationResult;
-}
-
-// ───────────── Alarms ─────────────
-
-export type AlarmCode =
-  | 'sensor_stale'
-  | 'actuator_unreachable'
-  | 'pump_failed'
-  | 'actuator_state_unknown'
-  | 'soil_jump_ignored'
-  | 'daily_cap_reached'
-  | 'db_down';
-
-export interface Alarm {
-  code: AlarmCode;
-  since: string;          // ISO
-  message: string;
-  severity: 'warn' | 'critical';
-}
 
 // ───────────── Rules engine (PURE: state in, decision out) ─────────────
 
@@ -147,7 +71,7 @@ export type ReadingAssessment =
 
 // ───────────── Ports (interfaces between modules) ─────────────
 
-/** Actuator transport adapter. ALL path/payload shapes live in src/actuator/adapter.ts. */
+/** Actuator transport adapter. ALL path/payload shapes live in src/integrations/actuator/adapter.ts. */
 export interface ActuatorAdapter {
   /** Send command; resolve with ack (state reported by actuator) or reject on timeout/error. */
   send(cmd: Command): Promise<ActuatorAck>;
@@ -203,14 +127,7 @@ export interface CloudGateway {
 }
 
 /** Live events pushed over SSE (GET /api/stream). */
-export type SseEvent =
-  | { type: 'reading'; data: Reading }
-  | { type: 'pump'; data: { state: PumpState; command?: Command } }
-  | { type: 'event'; data: IrrigationEvent }
-  | { type: 'alarms'; data: Alarm[] }
-  | { type: 'settings'; data: Settings };
-
-/** Process-wide event bus topics (typed EventEmitter in src/bus.ts, db/coap/rules/api all use). */
+/** Process-wide event bus topics (typed EventEmitter in infrastructure/event-bus.ts). */
 export interface BusEvents {
   reading: Reading;
   pump: { state: PumpState; command?: Command };

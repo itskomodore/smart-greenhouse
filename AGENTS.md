@@ -2,9 +2,9 @@
 
 ## Project Structure
 
-- `edge/src/` contains the Node.js service for CoAP ingest, SQLite storage, irrigation control, and the Fastify API. SQL migrations live in `edge/src/db/sqlite-migrations/`.
+- `edge/src/` contains the Node.js service for CoAP ingest, SQLite storage, irrigation control, and the Fastify API. SQL migrations live in `edge/src/infrastructure/database/sqlite-migrations/`.
 - `edge/dashboard/src/` contains the React dashboard. UI components live in `components/`, with API, live state, and formatting helpers in `lib/`. `sim/` generates CoAP sensor readings.
-- `firmware/sensor/` and `firmware/sensor-2/` contain ESP-IDF projects. Firmware illustrations live in `firmware/sensor-2/image/`. `deploy/` holds Raspberry Pi installation and systemd files. See [the development guide](docs/DEVELOPMENT.md) for architecture and setup.
+- `firmware/sensor/` and `firmware/actuator/` contain ESP-IDF projects. `deploy/` holds Raspberry Pi installation and systemd files. See [the development guide](docs/DEVELOPMENT.md) for architecture and setup.
 
 ## Build and Run
 
@@ -21,7 +21,7 @@ Use two-space indentation in TypeScript and four spaces in firmware C. Use stric
 
 ## Testing
 
-Run `cd edge && pnpm typecheck && pnpm test` to check edge and dashboard. Vitest unit tests use colocated `*.test.ts` files. Put adverse irrigation regressions in `edge/test/scenarios/` using the shared rig and fake clock.
+Run `cd edge && pnpm typecheck && pnpm test` to check edge and dashboard. Backend Vitest tests live in `edge/test/unit/` and `edge/test/integration/`, with shared helpers in `edge/test/support/`. Dashboard tests remain colocated. Put adverse irrigation regressions in `edge/test/scenarios/` using the shared rig and fake clock.
 
 ## Commits and Pull Requests
 

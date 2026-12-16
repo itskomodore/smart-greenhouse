@@ -29,58 +29,57 @@ SQLite defaults to `./greenhouse.sqlite` relative to the edge working directory.
 
 ```
 edge/src/
-  types.ts            shared contracts (Reading, Settings, Command, Decision, Repo, ports, bus events)
-  main.ts             boot, wiring, graceful shutdown
-  config/             schema.ts (zod env schema), index.ts (loader)
-  coap/               validate.ts, normalize.ts, server.ts, mock-actuator.ts, transport.ts
-  db/                 migrate.ts, sqlite-repo.ts, buffered-repo.ts, retention.ts, sqlite-migrations/
-  rules/              decide.ts, assess.ts, index.ts   (PURE: no I/O, no clock)
-  actuator/           adapter.ts, commands.ts, clock.ts, bounded.ts
-  controller/         loop.ts (tick loop), alarms.ts
-  api/                app.ts, sse.ts, auth.ts, validation.ts, network.ts, ...
-  cloud/              gateway.ts (no-op stub), outbox.ts
-  bus.ts, log.ts      typed event bus, pino logger
-edge/test/            scenarios/ (end-to-end adverse tests), harness/rig.ts
-edge/dashboard/src/   components/, lib/ (api, live SSE state, format, pumpState)
-sim/                  sensor-sim.ts, payloads.ts
-deploy/               systemd units, install.sh, journald drop-in
+  main.ts                     boot and wiring
+  types.ts, config/           shared contracts and environment
+  modules/sensors/            CoAP ingest, validation, normalization, reading API
+  modules/irrigation/         controller, pure rules, command lifecycle, pump API
+  modules/accounts/           account/session API and persistence
+  modules/settings/           settings and calibration API
+  modules/weather/            forecasts, advice, archive and advice API
+  integrations/actuator/      CoAP pump adapter and mock actuator
+  integrations/cloud/         no-op gateway and outbox pump
+  infrastructure/             SQLite, HTTP server/SSE, shared CoAP, clock, bus and logging
+edge/test/                    unit/, integration/, scenarios/, contract/, support/, harness/
+edge/dashboard/src/           React dashboard
+sim/                          sensor simulator
+deploy/                       systemd units and installer
 ```
 
-Files named `test-support.ts` are test helpers that live next to the code they fake. They are excluded from the production build in `tsconfig.build.json`.
+Backend tests live under `edge/test/`: `unit/`, `integration/`, `scenarios/`, and shared `support/`. Dashboard tests remain with the dashboard. The production build includes only `src/`.
 
 ## 3. Data flow
 
 ```
-sensor ──CoAP POST /sensor──▶ coap/server ── validate ─▶ normalize ─▶ BufferedRepo.insertReading ─▶ SQLite
+sensor ──CoAP POST /sensor──▶ sensors/routes/coap ── validate ─▶ normalize ─▶ BufferedRepo.insertReading ─▶ SQLite
                                    │                                         │
                                    └──────── bus 'reading' ───────┬──────────┘
                                                                   ▼
-                              controller/loop  (tick every RULES_TICK_MS)
+                              irrigation-service  (tick every RULES_TICK_MS)
                                   │  assessReading (jump filter)   decide(RulesState) ─▶ Decision
                                   ▼
                               CommandManager ──adapter.ts──CoAP PUT /pump──▶ actuator
                                   │ persist, retry, expiry, ack
                                   ▼
-                           bus 'pump' / 'event' / 'alarms' ──▶ api/sse ──▶ dashboard
+                           bus 'pump' / 'event' / 'alarms' ──▶ infrastructure/http/sse ──▶ dashboard
 ```
 
-- **Bus topics** (`src/bus.ts`): `reading`, `pump`, `event`, `alarms`, `settings`, `db`. The `alarms` topic always carries the **full** active set, not a delta. Anything that publishes alarms must merge in `BufferedRepo.activeAlarms()` or `db_down` is lost.
-- **Time** is injected (`Clock` in `actuator/clock.ts`, `RulesState.now`). Never call `Date.now()` in `rules/`.
+- **Bus topics** (`src/infrastructure/event-bus.ts`): `reading`, `pump`, `event`, `alarms`, `settings`, `db`. The `alarms` topic always carries the **full** active set, not a delta. Anything that publishes alarms must merge in `BufferedRepo.activeAlarms()` or `db_down` is lost.
+- **Time** is injected (`Clock` in `infrastructure/clock.ts`, `RulesState.now`). Never call `Date.now()` in `rules/`.
 - **IDs and idempotency:** every command has a uuid. Submitting the same id twice returns the existing command and sends nothing.
 
 ## 4. Module responsibilities
 
 | Module | Owns | Does not do |
 |---|---|---|
-| `coap/validate.ts` | Strict payload checks (types, ranges, size ≤ 256 B). Error text never echoes input. | Normalization. |
-| `coap/normalize.ts` | `soil_pct`, `light_pct`, node id, server timestamp. Throws `CalibrationError` when dry equals wet. | Storage. |
-| `rules/decide.ts` | `decide(state) → Decision`. All start/stop/query logic. | I/O, clocks, logging. |
-| `rules/assess.ts` | Jump filter: `assessReading(prev, next, settings)`. | State. |
-| `actuator/adapter.ts` | **The only file with actuator paths and payload shapes.** | Retry logic. |
-| `actuator/commands.ts` | Persist-before-send, retries (`command_max_retries` total sends), expiry, idempotency, `pump_failed` latch. | Deciding when to irrigate. |
-| `controller/loop.ts` | Tick, builds `RulesState`, executes `Decision`, irrigation events, daily accounting, restart recovery, max-runtime guard. | Rule logic (calls `decide`). |
-| `db/buffered-repo.ts` | Wraps the SQLite repo. Bounded in-memory ring while DB is down, ordered flush, cached settings and alarms. | SQL. |
-| `api/app.ts` | Routes, auth, validation, SSE, static dashboard. | Controller internals (uses ports in `api/deps.ts`). |
+| `modules/sensors/validation/sensor-payload.validation.ts` | Strict payload checks (types, ranges, size ≤ 256 B). Error text never echoes input. | Normalization. |
+| `modules/sensors/services/normalization.ts` | `soil_pct`, `light_pct`, node id, server timestamp. Throws `CalibrationError` when dry equals wet. | Storage. |
+| `modules/irrigation/rules/decide.ts` | `decide(state) → Decision`. All start/stop/query logic. | I/O, clocks, logging. |
+| `modules/irrigation/rules/assess.ts` | Jump filter: `assessReading(prev, next, settings)`. | State. |
+| `integrations/actuator/adapter.ts` | **The only file with actuator paths and payload shapes.** | Retry logic. |
+| `modules/irrigation/services/command-manager.ts` | Persist-before-send, retries (`command_max_retries` total sends), expiry, idempotency, `pump_failed` latch. | Deciding when to irrigate. |
+| `modules/irrigation/services/irrigation.service.ts` | Tick, builds `RulesState`, executes `Decision`, irrigation events, daily accounting, restart recovery, max-runtime guard. | Rule logic (calls `decide`). |
+| `infrastructure/database/buffered-repo.ts` | Wraps the SQLite repo. Bounded in-memory ring while DB is down, ordered flush, cached settings and alarms. | SQL. |
+| `infrastructure/http/app.ts` | Registers module routes, auth, SSE and the static dashboard. | Controller internals (uses ports in `infrastructure/ports.ts`). |
 
 ## 5. Safety design (read before changing the controller)
 
@@ -105,16 +104,16 @@ Known open issues (from the final audit, not yet fixed; resolve before connectin
 
 ## 6. Testing
 
-- **Unit tests** sit beside the code (`*.test.ts`). `rules/` has table-driven, boundary and 20k-case property tests.
+- **Unit tests** live in `edge/test/unit/` (`*.test.ts`). `rules/` has table-driven, boundary and 20k-case property tests.
 - **Database tests** use temporary SQLite files or in-memory databases. Set `DATABASE_URL_TEST` to a disposable PostgreSQL database to exercise the optional legacy-import test.
-- **Scenario tests** in `edge/test/scenarios/` wire the real CoAP server, validator, rules, controller and command manager against a fake clock, `FakeActuator` and `MemRepo` (`edge/src/actuator/test-support.ts`). One file per adverse scenario: malformed payloads (S1), stale sensor (S2), actuator never acks (S3), expired command (S4), max runtime and daily cap (S5), restart mid-irrigation (S6), duplicate id (S7), DB outage (S8), soil jump (S9), OFF during start (S10), DB down after a run (S11).
+- **Scenario tests** in `edge/test/scenarios/` wire the real CoAP server, validator, rules, controller and command manager against a fake clock, `FakeActuator` and `MemRepo` (`edge/test/support/actuator/test-support.ts`). One file per adverse scenario: malformed payloads (S1), stale sensor (S2), actuator never acks (S3), expired command (S4), max runtime and daily cap (S5), restart mid-irrigation (S6), duplicate id (S7), DB outage (S8), soil jump (S9), OFF during start (S10), DB down after a run (S11).
 - **Rig:** `edge/test/harness/rig.ts` builds the whole stack. New scenarios should use it, advance time with `FakeClock`, and avoid real sleeps.
 - **Fault injection:** `MemRepo` supports throw and hang modes per call; `FakeActuator` scripts replies, delays and drops.
 - When you fix a safety bug, add a scenario that fails first.
 
 ## 7. Common changes
 
-**Add or change a setting.** Add the field and default in `types.ts` (`Settings`, `SETTINGS_DEFAULTS`); add range validation in `api/validation.ts` and the matching client check in `edge/dashboard/src/lib/format.ts`; show it in `SettingsForm.tsx`; document it in `API.md`.
+**Add or change a setting.** Add the field and default in `types.ts` (`Settings`, `SETTINGS_DEFAULTS`); add range validation in `modules/settings/validation/settings.validation.ts` and the matching client check in `edge/dashboard/src/lib/format.ts`; show it in `SettingsForm.tsx`; document it in `API.md`.
 
 **Add an environment variable.** Add it to `config/schema.ts` (or `config/index.ts` for non-contract keys), then to `edge/.env.example`. Every key must appear in `.env.example`:
 
@@ -122,13 +121,13 @@ Known open issues (from the final audit, not yet fixed; resolve before connectin
 cd edge && for k in $(grep -hoE "^ +[A-Z][A-Z0-9_]+: " src/config/schema.ts src/config/index.ts | tr -d " :" | sort -u); do grep -qE "^#? ?$k=" .env.example || echo MISSING $k; done
 ```
 
-**Add a migration.** Add `edge/src/db/sqlite-migrations/00N_name.sql` (plain SQL, applied in order inside a transaction, recorded in `schema_migrations`). Never edit an applied migration. If you add a `Repo` method, implement it in `SqliteRepo` and `BufferedRepo` and `MemRepo` (`actuator/test-support.ts`).
+**Add a migration.** Add `edge/src/infrastructure/database/sqlite-migrations/00N_name.sql` (plain SQL, applied in order inside a transaction, recorded in `schema_migrations`). Never edit an applied migration. If you add a `Repo` method, implement it in `SqliteRepo` and `BufferedRepo` and `MemRepo` (`edge/test/support/actuator/test-support.ts`).
 
-**Add an API endpoint.** Add the route in `api/app.ts`, a Zod schema in `api/validation.ts`, and a test with `fastify.inject`. Apply the required session role and check the origin on writes. Return errors as `{error, message}`. Update `API.md` and `edge/dashboard/src/types.ts`.
+**Add an API endpoint.** Add the route under the relevant `modules/*/routes/` and register it in `infrastructure/http/app.ts`, a Zod schema in the relevant module validation file, and a test with `fastify.inject`. Apply the required session role and check the origin on writes. Return errors as `{error, message}`. Update `API.md` and `edge/dashboard/src/types.ts`.
 
-**Change the actuator protocol.** Edit `actuator/adapter.ts` only; update the mock in `coap/mock-actuator.ts` and the actuator section of `API.md`. Nothing else should know the path or payload.
+**Change the actuator protocol.** Edit `integrations/actuator/adapter.ts` only; update the mock in `integrations/actuator/mock-actuator.ts` and the actuator section of `API.md`. Nothing else should know the path or payload.
 
-**Change rules.** Edit `rules/decide.ts`, add table cases including the exact boundary, and keep the property test green. Do not add I/O or clock reads.
+**Change rules.** Edit `modules/irrigation/rules/decide.ts`, add table cases including the exact boundary, and keep the property test green. Do not add I/O or clock reads.
 
 ## 8. Conventions
 

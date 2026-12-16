@@ -19,6 +19,6 @@ unknown state.
 - A dead edge still gets the pump switched off within `max_s` of the last start.
 - Idempotent IDs make retries safe over lossy UDP.
 - The API is assumed, not verified. Firmware owners must confirm each rule before the first real
-  run. The mock in `edge/src/coap/mock-actuator.ts` encodes the same rules for tests.
+  run. The mock in `edge/src/integrations/actuator/mock-actuator.ts` encodes the same rules for tests.
 - Recommendation: put a hardware watchdog or a relay with a time limit in the driver as well.
   Software in the actuator is not a substitute for a fail-off electrical design.

@@ -12,7 +12,7 @@ WorkingDirectory=/opt/greenhouse/edge
 # Binds 127.0.0.1 only. Pair with ACTUATOR_HOST=127.0.0.1 / ACTUATOR_PORT=5684 in edge.env.
 Environment=MOCK_COAP_HOST=127.0.0.1 MOCK_COAP_PORT=5684 LOG_LEVEL=info
 Environment=NODE_OPTIONS=--max-old-space-size=48
-ExecStart=/usr/bin/node dist/coap/mock-actuator.js
+ExecStart=/usr/bin/node dist/integrations/actuator/mock-actuator.js
 SyslogIdentifier=greenhouse-mock-actuator
 StandardOutput=journal
 StandardError=journal

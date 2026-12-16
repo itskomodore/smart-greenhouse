@@ -11,12 +11,12 @@
 import dgram from 'node:dgram';
 import { request } from 'coap';
 import pino from 'pino';
-import { createBus, type TypedBus } from '../../src/bus.js';
-import { createCoapIngestServer, type CoapIngestServer } from '../../src/coap/server.js';
-import { Controller, type ControllerDeps } from '../../src/controller/loop.js';
-import { BufferedRepo } from '../../src/db/buffered-repo.js';
-import { decide as realDecide } from '../../src/rules/index.js';
-import { FakeActuator, FakeClock, MemRepo, settle, T0 } from '../../src/actuator/test-support.js';
+import { createBus, type TypedBus } from '../../src/infrastructure/event-bus.js';
+import { createCoapIngestServer, type CoapIngestServer } from '../../src/modules/sensors/routes/sensor-coap.routes.js';
+import { Controller, type ControllerDeps } from '../../src/modules/irrigation/services/irrigation.service.js';
+import { BufferedRepo } from '../../src/infrastructure/database/buffered-repo.js';
+import { decide as realDecide } from '../../src/modules/irrigation/rules/index.js';
+import { FakeActuator, FakeClock, MemRepo, settle, T0 } from '../support/actuator/test-support.js';
 import type {
   Alarm,
   Command,

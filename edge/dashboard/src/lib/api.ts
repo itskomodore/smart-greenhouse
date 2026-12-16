@@ -9,6 +9,49 @@ import type {
   Status,
 } from '../types.js';
 import { log } from './log.js';
+import { adviceSchema, calibrationResponseSchema, errorResponseSchema, eventsResponseSchema, latestSchema, okResponseSchema, pumpResponseSchema, readingsResponseSchema, settingsResponseSchema, statusSchema, userResponseSchema, usersResponseSchema } from '../../../src/contracts/runtime-http.js';
+import type { ZodTypeAny } from 'zod';
+import { loginSchema, changePasswordSchema, createUserSchema, updateUserSchema, resetPasswordSchema } from '../../../src/contracts/accounts.js';
+import { EventsQuerySchema, PumpBodySchema, PumpQuerySchema } from '../../../src/contracts/irrigation.validation.js';
+import { SettingsPatchSchema } from '../../../src/contracts/settings.validation.js';
+import { ReadingsQuerySchema } from '../../../src/contracts/sensor-http.validation.js';
+
+function requestSchema(path: string, method = 'GET'): ZodTypeAny | undefined {
+  const route = path.split('?')[0];
+  if (route === '/api/auth/login') return loginSchema;
+  if (route === '/api/auth/password') return changePasswordSchema;
+  if (route === '/api/users' && method === 'POST') return createUserSchema;
+  if (route?.startsWith('/api/users/') && method === 'PATCH') return updateUserSchema;
+  if (route?.startsWith('/api/users/') && route.endsWith('/password')) return resetPasswordSchema;
+  if (route === '/api/settings' && method === 'PUT') return SettingsPatchSchema;
+  if (route === '/api/pump' && method === 'POST') return PumpBodySchema;
+  return undefined;
+}
+
+function querySchema(path: string): ZodTypeAny | undefined {
+  const route = path.split('?')[0];
+  if (route === '/api/readings') return ReadingsQuerySchema;
+  if (route === '/api/events') return EventsQuerySchema;
+  if (route === '/api/pump') return PumpQuerySchema;
+  return undefined;
+}
+
+function responseSchema(path: string, method = 'GET'): ZodTypeAny | undefined {
+  const route = path.split('?')[0];
+  if (route === '/api/auth/session' || route === '/api/auth/login') return userResponseSchema;
+  if (route === '/api/auth/logout' || route === '/api/auth/password') return okResponseSchema;
+  if (route === '/api/users') return method === 'GET' ? usersResponseSchema : userResponseSchema;
+  if (route?.startsWith('/api/users/')) return userResponseSchema;
+  if (route === '/api/status') return statusSchema;
+  if (route === '/api/irrigation/advice') return adviceSchema;
+  if (route === '/api/latest') return latestSchema;
+  if (route === '/api/readings') return readingsResponseSchema;
+  if (route === '/api/events') return eventsResponseSchema;
+  if (route === '/api/settings') return settingsResponseSchema;
+  if (route === '/api/pump') return pumpResponseSchema;
+  if (route?.startsWith('/api/calibrate/')) return calibrationResponseSchema;
+  return undefined;
+}
 
 export class ApiError extends Error {
   readonly status: number;
@@ -22,14 +65,8 @@ export class ApiError extends Error {
   }
 }
 
-export type Role = 'viewer' | 'operator' | 'admin';
-export interface User {
-  id: string;
-  username: string;
-  role: Role;
-  disabled: boolean;
-  must_change_password: boolean;
-}
+import type { Role, User, UserResponse, UsersResponse, OkResponse, LoginRequest, ChangePasswordRequest, CreateUserRequest, UpdateUserRequest, ResetPasswordRequest } from '../../../src/contracts/accounts.js';
+export type { Role, User } from '../../../src/contracts/accounts.js';
 let generation = 0;
 export function nextSession(): void { generation++; }
 try { window.localStorage.removeItem('greenhouse.apiToken'); } catch { /* storage unavailable */ }
@@ -38,10 +75,12 @@ async function parseError(res: Response): Promise<ApiError> {
   let code = `http_${res.status}`;
   let message = res.statusText || `HTTP ${res.status}`;
   try {
-    const body = (await res.json()) as { code?: unknown; error?: unknown; message?: unknown };
-    if (typeof body.code === 'string') code = body.code;
-    else if (typeof body.error === 'string') code = body.error;
-    if (typeof body.message === 'string') message = body.message;
+    const parsed = errorResponseSchema.safeParse(await res.json());
+    if (parsed.success) {
+      const body = parsed.data;
+      code = typeof body.code === 'string' ? body.code : body.error;
+      message = body.message;
+    }
   } catch {
     /* non-JSON error body */
   }
@@ -63,8 +102,17 @@ async function request<T>(path: string, init: RequestOpts = {}): Promise<T> {
   try {
     let res: Response;
     try {
+      const schema = requestSchema(path, rest.method);
+      if (schema && (typeof rest.body !== 'string' || !schema.safeParse(JSON.parse(rest.body)).success)) {
+        throw new ApiError(0, 'invalid_request', 'Request does not match the edge contract');
+      }
+      const query = querySchema(path);
+      if (query && !query.safeParse(Object.fromEntries(new URLSearchParams(path.split('?')[1] ?? ''))).success) {
+        throw new ApiError(0, 'invalid_request', 'Query does not match the edge contract');
+      }
       res = await fetch(path, { ...rest, headers, cache: 'no-store', signal: ctrl.signal });
     } catch (err) {
+      if (err instanceof ApiError) throw err;
       if (ctrl.signal.aborted) throw new ApiError(0, 'timeout', 'No answer in time. Check status before retrying.');
       log.warn({ path, err: String(err) }, 'network error');
       throw new ApiError(0, 'network', 'Cannot reach the edge service');
@@ -78,7 +126,12 @@ async function request<T>(path: string, init: RequestOpts = {}): Promise<T> {
       }
       throw error;
     }
-    return (await res.json()) as T;
+    const body: unknown = await res.json();
+    const schema = responseSchema(path, rest.method);
+    if (schema && !schema.safeParse(body).success) {
+      throw new ApiError(res.status, 'invalid_response', 'Edge returned an invalid response');
+    }
+    return body as T;
   } catch (err) {
     if (err instanceof ApiError) throw err;
     if (ctrl.signal.aborted) throw new ApiError(0, 'timeout', 'No answer in time. Check status before retrying.');
@@ -89,14 +142,14 @@ async function request<T>(path: string, init: RequestOpts = {}): Promise<T> {
 }
 
 export const api = {
-  session: () => request<{ user: User }>('/api/auth/session'),
-  login: (username: string, password: string) => request<{ user: User }>('/api/auth/login', { method: 'POST', body: JSON.stringify({ username, password }) }),
-  logout: () => request<{ ok: true }>('/api/auth/logout', { method: 'POST' }),
-  password: (current_password: string, new_password: string) => request<{ ok: true }>('/api/auth/password', { method: 'POST', body: JSON.stringify({ current_password, new_password }) }),
-  users: () => request<{ users: User[] }>('/api/users'),
-  createUser: (username: string, role: Role, password: string) => request<{ user: User }>('/api/users', { method: 'POST', body: JSON.stringify({ username, role, password }) }),
-  updateUser: (id: string, patch: { role?: Role; disabled?: boolean }) => request<{ user: User }>(`/api/users/${encodeURIComponent(id)}`, { method: 'PATCH', body: JSON.stringify(patch) }),
-  resetPassword: (id: string, password: string) => request<{ user: User }>(`/api/users/${encodeURIComponent(id)}/password`, { method: 'POST', body: JSON.stringify({ password }) }),
+  session: () => request<UserResponse>('/api/auth/session'),
+  login: (username: string, password: string) => request<UserResponse>('/api/auth/login', { method: 'POST', body: JSON.stringify({ username, password } satisfies LoginRequest) }),
+  logout: () => request<OkResponse>('/api/auth/logout', { method: 'POST' }),
+  password: (current_password: string, new_password: string) => request<OkResponse>('/api/auth/password', { method: 'POST', body: JSON.stringify({ current_password, new_password } satisfies ChangePasswordRequest) }),
+  users: () => request<UsersResponse>('/api/users'),
+  createUser: (username: string, role: Role, password: string) => request<UserResponse>('/api/users', { method: 'POST', body: JSON.stringify({ username, role, password } satisfies CreateUserRequest) }),
+  updateUser: (id: string, patch: { role?: Role; disabled?: boolean }) => request<UserResponse>(`/api/users/${encodeURIComponent(id)}`, { method: 'PATCH', body: JSON.stringify(patch satisfies UpdateUserRequest) }),
+  resetPassword: (id: string, password: string) => request<UserResponse>(`/api/users/${encodeURIComponent(id)}/password`, { method: 'POST', body: JSON.stringify({ password } satisfies ResetPasswordRequest) }),
   status: () => request<Status>('/api/status'),
   irrigationAdvice: () => request<IrrigationAdvice>('/api/irrigation/advice', { timeoutMs: 8000 }),
   latest: () => request<Latest>('/api/latest'),

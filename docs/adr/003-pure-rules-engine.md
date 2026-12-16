@@ -7,9 +7,9 @@ Irrigation decisions must be testable without hardware, clocks or a database, an
 explainable after the fact. Mixing decisions with I/O is how a pump ends up running on stale data.
 
 ## Decision
-`edge/src/rules/decide.ts` takes a `RulesState` snapshot and returns a `Decision` (`start`, `stop`,
+`edge/src/modules/irrigation/rules/decide.ts` takes a `RulesState` snapshot and returns a `Decision` (`start`, `stop`,
 `query`, or `none`, with a reason and alarms). It performs no I/O, reads no clock (`now` is in the
-state), and uses no randomness. The controller (`edge/src/controller/loop.ts`) gathers the state,
+state), and uses no randomness. The controller (`edge/src/modules/irrigation/services/irrigation.service.ts`) gathers the state,
 calls `decide()`, and carries out the decision through the command lifecycle. Priority order is
 fixed: manual OFF, then stop conditions, then unknown-pump query, then in-flight check, then manual
 ON, then auto start.

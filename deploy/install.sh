@@ -334,9 +334,9 @@ log "step 7/7: migrations, units, start"
   cd "$APP_ROOT/edge"
   if [[ -n "${DATABASE_URL:-}" && ! -e "$DB_PATH" ]]; then
     log "importing legacy PostgreSQL database into SQLite"
-    runuser -u "$APP_USER" --preserve-environment -- node dist/db/import-postgres.js
+    runuser -u "$APP_USER" --preserve-environment -- node dist/infrastructure/database/import-postgres.js
   fi
-  runuser -u "$APP_USER" --preserve-environment -- node dist/db/migrate.js
+  runuser -u "$APP_USER" --preserve-environment -- node dist/infrastructure/database/migrate.js
 )
 
 env_set PUBLIC_ORIGIN "https://${lan_ip}"
@@ -387,7 +387,7 @@ cat <<EOF
   SQLite file     : $(env_get DB_PATH)
   API / dashboard : https://${lan_ip}/
   CA certificate  : /var/lib/greenhouse-caddy/caddy/pki/authorities/local/root.crt
-  create admin    : sudo sh -c 'set -a; . /etc/greenhouse/edge.env; cd /opt/greenhouse/edge; runuser -u greenhouse --preserve-environment -- node dist/db/manage-users.js bootstrap'
+  create admin    : sudo sh -c 'set -a; . /etc/greenhouse/edge.env; cd /opt/greenhouse/edge; runuser -u greenhouse --preserve-environment -- node dist/infrastructure/database/manage-users.js bootstrap'
   CoAP ingest     : UDP $(env_get COAP_PORT) on [$(env_get COAP_HOST)] (sensor nodes use the Pi's Thread address)
   timezone        : ${tz:-unknown} (daily irrigation cap uses this LOCAL day; check: timedatectl)
                     change: sudo timedatectl set-timezone <Area/City>, then: sudo systemctl restart $SERVICE
