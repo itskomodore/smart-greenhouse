@@ -20,6 +20,7 @@ A battery-powered ESP32-C6 sensor node reports over Thread every 5 minutes. An *
 | [edge/dashboard/src/](edge/dashboard/src/) | React + Vite + uPlot dashboard, built to static files, no CDN |
 | [sim/](sim/) | Sensor simulator (normal, drying, stuck, garbage) |
 | [deploy/](deploy/) | systemd units, `install.sh` for Raspberry Pi OS, journald config |
+| [contracts/](contracts/) | Shared sensor, actuator, and dashboard wire contracts |
 | [docs/](docs/) | [README](docs/README.md) (full guide and runbook), [API.md](docs/API.md), [ADRs](docs/adr/) |
 | [firmware/](firmware/) | Sensor and [pump actuator](firmware/actuator/README.md) firmware |
 
@@ -41,7 +42,7 @@ cd sim && pnpm install && pnpm tsx sensor-sim.ts --host 127.0.0.1 --port 5683 --
 
 Open the dashboard at `http://localhost:8080`. While edge is running, use `cd edge && pnpm build:dashboard` to rebuild dashboard assets, then reload the page.
 
-Create the first administrator with `pnpm -C edge exec tsx src/db/manage-users.ts bootstrap`, then sign in. The command uses the same `DB_PATH` as Edge, with shell settings taking precedence over `edge/.env`.
+Create the first administrator with `pnpm -C edge exec tsx src/infrastructure/database/manage-users.ts bootstrap`, then sign in. The command uses the same `DB_PATH` as Edge, with shell settings taking precedence over `edge/.env`.
 
 ## Tests
 
@@ -94,7 +95,7 @@ The installer stops the service first (which sends a pump OFF), rebuilds edge an
 ## Assumptions and known limitations
 
 - The capacitive soil sensor reads **lower when wetter**. The default calibration (dry 3000, wet 1200) is a placeholder; calibrate on the dashboard.
-- [ESP32-C6 actuator firmware](firmware/actuator/README.md) implements `GET /pump` and `PUT /pump` on Thread. The edge wire contract lives in [edge/src/actuator/adapter.ts](edge/src/actuator/adapter.ts).
+- [ESP32-C6 actuator firmware](firmware/actuator/README.md) implements `GET /pump` and `PUT /pump` on Thread. The edge wire contract lives in [edge/src/integrations/actuator/adapter.ts](edge/src/integrations/actuator/adapter.ts).
 - A sensor without an `id` field is identified by its CoAP source address.
 - Sensor ingest has no CoAP-level authentication; it relies on Thread network security.
 - The daily cap uses the Pi's local day, so set the timezone on purpose.

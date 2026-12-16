@@ -10,8 +10,8 @@
  * 'aborted', the pump is known off within 60 s of fake time, and nothing re-starts the pump.
  */
 import { afterEach, describe, expect, it } from 'vitest';
-import { FakeClock, noReply } from '../../src/actuator/test-support.js';
-import { iso } from '../../src/actuator/clock.js';
+import { FakeClock, noReply } from '../support/actuator/test-support.js';
+import { iso } from '../../src/infrastructure/clock.js';
 import { closeAllRigs, Rig } from '../harness/rig.js';
 
 afterEach(closeAllRigs);

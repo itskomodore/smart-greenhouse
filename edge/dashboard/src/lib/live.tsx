@@ -3,6 +3,7 @@ import type { ReactNode } from 'react';
 import type { Alarm, Command, IrrigationEvent, Latest, PumpState, Reading, Settings, SseEvent, Status } from '../types.js';
 import { api } from './api.js';
 import { log } from './log.js';
+import { sseEventSchema } from '../../../src/contracts/runtime-telemetry.js';
 
 export type LinkMode = 'connecting' | 'live' | 'polling' | 'offline';
 
@@ -174,7 +175,7 @@ export function LiveProvider({ children }: { children: ReactNode }) {
       for (const type of types) {
         src.addEventListener(type, (m: MessageEvent<string>) => {
           try {
-            onEvent({ type, data: JSON.parse(m.data) } as SseEvent);
+            onEvent(sseEventSchema.parse({ type, data: JSON.parse(m.data) }));
           } catch (err) {
             log.warn({ type, err: String(err) }, 'bad sse payload');
           }

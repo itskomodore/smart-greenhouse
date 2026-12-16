@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it } from 'vitest';
-import { FakeClock, T0 } from '../../src/actuator/test-support.js';
-import { RainAdvisor } from '../../src/weather/advice.js';
+import { FakeClock, T0 } from '../support/actuator/test-support.js';
+import { RainAdvisor } from '../../src/modules/weather/services/weather-advice.service.js';
 import { closeAllRigs, Rig } from '../harness/rig.js';
 
 const MINUTE = 60_000;

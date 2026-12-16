@@ -7,10 +7,10 @@
  *      controller boots. Recovery must close it as expired and never send it.
  */
 import { afterEach, describe, expect, it } from 'vitest';
-import { noReply } from '../../src/actuator/test-support.js';
+import { noReply } from '../support/actuator/test-support.js';
 import type { Command } from '../../src/types.js';
 import { closeAllRigs, Rig, T0 } from '../harness/rig.js';
-import { iso } from '../../src/actuator/clock.js';
+import { iso } from '../../src/infrastructure/clock.js';
 
 afterEach(closeAllRigs);
 

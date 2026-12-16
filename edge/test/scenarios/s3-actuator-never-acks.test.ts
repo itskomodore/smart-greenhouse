@@ -5,7 +5,7 @@
  * a best-effort OFF is sent, and nothing loops (no further ON attempts inside the window).
  */
 import { afterEach, describe, expect, it } from 'vitest';
-import { noReply } from '../../src/actuator/test-support.js';
+import { noReply } from '../support/actuator/test-support.js';
 import type { ActuatorAck } from '../../src/types.js';
 import { closeAllRigs, Rig } from '../harness/rig.js';
 

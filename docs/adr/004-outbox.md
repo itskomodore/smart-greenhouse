@@ -10,7 +10,7 @@ controller would tie the pump to the network.
 ## Decision
 Outward-facing facts (for example, an irrigation event) are to be written to an `outbox` table in
 the same transaction as the state change. The repo API already exists (`enqueueOutbox`,
-`pendingOutbox`, `markOutboxSent`). `pumpOutbox` in `edge/src/cloud/outbox.ts` runs every 60 s, reads
+`pendingOutbox`, `markOutboxSent`). `pumpOutbox` in `edge/src/integrations/cloud/outbox.ts` runs every 60 s, reads
 pending rows, hands them to a gateway, and marks them sent only after the gateway accepts them. When
 `CLOUD_ENABLED=false` the gateway is a no-op.
 

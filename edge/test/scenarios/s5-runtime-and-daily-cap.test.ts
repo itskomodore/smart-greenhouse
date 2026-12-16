@@ -6,7 +6,7 @@
  *   c) The daily cap (daily_max_s) stops further auto starts and manual starts.
  */
 import { afterEach, describe, expect, it } from 'vitest';
-import { noReply } from '../../src/actuator/test-support.js';
+import { noReply } from '../support/actuator/test-support.js';
 import type { ActuatorAck } from '../../src/types.js';
 import { closeAllRigs, Rig } from '../harness/rig.js';
 

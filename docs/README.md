@@ -43,11 +43,7 @@ command (persisted first) → actuator. Every decision carries a human-readable 
 Process and memory: one Node process (`dist/main.js`), `--max-old-space-size=160`, systemd
 `MemoryMax=300M`. Steady RSS target is under 200 MB. No Docker. Everything runs under systemd.
 
-Code map (`edge/src`): `main.ts` (boot and shutdown), `coap/` (ingest and mock actuator),
-`actuator/` (adapter and command lifecycle), `rules/` (pure decision), `controller/` (the loop),
-`db/` (SQLite repo, buffered repo, migrations, retention), `api/` (HTTP, SSE), `cloud/` (outbox,
-gateway stub), `config/` (env schema). `edge/dashboard/src/` is the Vite React app. `sim/` is a fake sensor.
-`deploy/` holds the installer, units and journald drop-in.
+Code map (`edge/src`): `modules/` groups sensors, irrigation, accounts, settings and weather; `integrations/` contains the actuator adapter and cloud stub; `infrastructure/` provides shared SQLite, HTTP, CoAP, clock, bus and logging. `main.ts` wires them together. The dashboard is in `edge/dashboard/`; `sim/` is a fake sensor.
 
 ---
 
@@ -85,7 +81,7 @@ cp .env.example .env            # optional local settings
 pnpm dev                        # builds dashboard, runs migrations, starts CoAP :5683 and HTTP :8080
 ```
 
-Create the first administrator from `edge/` with `pnpm exec tsx src/db/manage-users.ts bootstrap`. The command loads the same local configuration as Edge and respects any `DB_PATH` exported in the shell. Passwords are prompted without echo. The `.env` file is gitignored.
+Create the first administrator from `edge/` with `pnpm exec tsx src/infrastructure/database/manage-users.ts bootstrap`. The command loads the same local configuration as Edge and respects any `DB_PATH` exported in the shell. Passwords are prompted without echo. The `.env` file is gitignored.
 
 Open the dashboard at `http://localhost:8080`. While edge is running, `cd edge && pnpm build:dashboard`
 rebuilds the UI. Reload the page to see changes. Run `pnpm typecheck && pnpm test` from `edge/`
@@ -314,8 +310,8 @@ sudo systemctl start greenhouse-edge
 On the Pi, use the root console to create the first administrator or reset a user's password:
 
 ```sh
-sudo sh -c 'set -a; . /etc/greenhouse/edge.env; cd /opt/greenhouse/edge; runuser -u greenhouse --preserve-environment -- node dist/db/manage-users.js bootstrap'
-sudo sh -c 'set -a; . /etc/greenhouse/edge.env; cd /opt/greenhouse/edge; runuser -u greenhouse --preserve-environment -- node dist/db/manage-users.js reset'
+sudo sh -c 'set -a; . /etc/greenhouse/edge.env; cd /opt/greenhouse/edge; runuser -u greenhouse --preserve-environment -- node dist/infrastructure/database/manage-users.js bootstrap'
+sudo sh -c 'set -a; . /etc/greenhouse/edge.env; cd /opt/greenhouse/edge; runuser -u greenhouse --preserve-environment -- node dist/infrastructure/database/manage-users.js reset'
 ```
 
 The CLI prompts for username and password; passwords are not echoed or passed in arguments.
@@ -390,17 +386,17 @@ table and can be changed through `PUT /api/settings` within the API's validation
 
 | Rule | Where | Default | Behaviour |
 |---|---|---|---|
-| Max run | `rules/decide.ts` (start clamp, stop) | `max_run_s` 60 (1..600) | a start is clamped to this; a running pump stops when it elapses |
+| Max run | `modules/irrigation/rules/decide.ts` (start clamp, stop) | `max_run_s` 60 (1..600) | a start is clamped to this; a running pump stops when it elapses |
 | Daily budget | rules + controller | `daily_max_s` 600 | runtime on the server's LOCAL day, counted from DB events; no start when used up; a run that hits the cap stops |
 | Min interval | rules | `min_interval_s` 1800 | a start is refused until this long after the last run ended; applies to manual starts too |
 | Low / high thresholds | rules | `low_threshold` 30, `high_threshold` 60 | auto starts only below low; a running pump stops at or above high |
 | Auto on/off | rules | `auto_enabled` true | global switch for automatic starts; manual still works |
 | Stale sensor | rules | `stale_timeout_s` 900 (60..86400) | no start (auto or manual) without a reading in this window; alarm `sensor_stale`. A running pump is **not** stopped by staleness: it is bounded by max run and the actuator timer |
-| Implausible jump | `rules/assess.ts` | `max_soil_jump_pct` 40 | a soil change over 40 points is ignored (alarm `soil_jump_ignored`). Three agreeing readings over a minimum span re-baseline the filter |
+| Implausible jump | `modules/irrigation/rules/assess.ts` | `max_soil_jump_pct` 40 | a soil change over 40 points is ignored (alarm `soil_jump_ignored`). Three agreeing readings over a minimum span re-baseline the filter |
 | Raw range | CoAP validation | `t` −40..85, `rh` 0..100, `light`/`soil` 0..4095 | out-of-range or malformed payloads get `4.00` and are not stored |
 | Unknown pump | controller + rules | — | never starts from unknown. Queries first. An unconfirmed OFF stays "unknown" and is re-sent with backoff 5 s to 60 s |
-| Command expiry | `actuator/commands.ts` | `command_expiry_s` 30 (5..300) | each command carries `exp`; it is not sent after expiry and ends `expired` |
-| Retries | `actuator/commands.ts` | `command_max_retries` 3 (1..5) | at most N sends, backoff 500 ms, 1 s, 2 s, capped at 4 s, never after expiry |
+| Command expiry | `modules/irrigation/services/command-manager.ts` | `command_expiry_s` 30 (5..300) | each command carries `exp`; it is not sent after expiry and ends `expired` |
+| Retries | `modules/irrigation/services/command-manager.ts` | `command_max_retries` 3 (1..5) | at most N sends, backoff 500 ms, 1 s, 2 s, capped at 4 s, never after expiry |
 | Manual OFF | rules (priority 1) | always | honoured before anything else; coalesced if one is already in flight |
 | Manual ON | API + rules | `duration_s` 1..`max_run_s` | non-numeric `400`; a number is clamped to 1..`max_run_s`, then to the remaining daily budget |
 | Restart recovery | controller boot | — | pump starts UNKNOWN. A safe OFF is sent if an open event, a pump-on record, or an unreadable DB state is found. Open events are closed as `aborted` |
@@ -445,7 +441,7 @@ repeat.
 
 ## 8. Swapping the actuator adapter
 
-Only `edge/src/actuator/adapter.ts` knows the wire format. The rest of the edge speaks the
+Only `edge/src/integrations/actuator/adapter.ts` knows the wire format. The rest of the edge speaks the
 `Actuator` interface from `edge/src/types.ts`. To replace the CoAP driver (different protocol, a
 GPIO relay, an MQTT bridge):
 

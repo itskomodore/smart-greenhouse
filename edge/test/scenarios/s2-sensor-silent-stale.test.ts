@@ -9,7 +9,7 @@
  */
 import { afterEach, describe, expect, it } from 'vitest';
 import { closeAllRigs, closedEvent, Rig, T0 } from '../harness/rig.js';
-import { iso } from '../../src/actuator/clock.js';
+import { iso } from '../../src/infrastructure/clock.js';
 
 afterEach(closeAllRigs);
 
