@@ -32,3 +32,9 @@ Backend tests are grouped in `test/unit/`, `test/integration/`, `test/scenarios/
 ## Safety
 
 The controller has documented unresolved safety issues. Read the [safety design](../docs/DEVELOPMENT.md#5-safety-design-read-before-changing-the-controller) before changing control behavior or connecting a real pump.
+# Plant profile and AI suggestions
+
+The Settings page lets an admin change the active plant and choose the current, standard, or edited plant-care configuration. The five plant-care settings are validated together with all existing safety limits. Profile and configuration are committed in one SQLite transaction; stale configuration changes are rejected.
+
+Gemini suggestions are optional and admin-only. Set `GEMINI_API_KEY` in the edge environment and optionally set `GEMINI_MODEL` (default `gemini-2.5-flash`). The edge sends the plant profile, selected settings, recent readings/events and available weather data to Google when an admin requests a suggestion. Without a key or network the user can still select or edit settings manually. A suggestion is not applied until an admin confirms. Gemini output and user input are validated, but sensor percentages are calibrated relative values and an AI suggestion is not a guarantee of suitable plant care.
+

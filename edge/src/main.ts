@@ -30,7 +30,8 @@ import { createWeatherArchive } from './modules/weather/repositories/weather.rep
 import { createLogger, type Logger } from './infrastructure/logger.js';
 import { RainAdvisor } from './modules/weather/services/weather-advice.service.js';
 import { createArchiveQueue } from './modules/weather/services/archive-queue.js';
-import { startForecastJob } from './modules/weather/services/forecast.service.js';
+import { startForecastJob, type ForecastSnapshot } from './modules/weather/services/forecast.service.js';
+import { createPlantRepository } from './modules/plants/repositories/plant.repository.js';
 
 type Config = ReturnType<typeof loadConfig>;
 
@@ -86,6 +87,7 @@ async function main(): Promise<void> {
     weatherQueue.enqueue(() => weatherArchive.saveDecision(advice, eventId));
   });
   let forecastJob: ReturnType<typeof startForecastJob> | undefined;
+  let latestForecast: ForecastSnapshot | null = null;
   let controller: Controller | null = null;
   let api: Api | null = null;
   let coap: CoapIngestServer | null = null;
@@ -188,6 +190,11 @@ async function main(): Promise<void> {
 
   try {
     api = await createApi({
+      plantStore: createPlantRepository(db, bootSettingsDefaults(cfg)),
+      geminiApiKey: cfg.GEMINI_API_KEY,
+      geminiModel: cfg.GEMINI_MODEL,
+      weatherForecast: () => latestForecast,
+      onPlantSettings: (settings) => buffered.rememberSettings(settings),
       repo: apiRepo,
       controller,
       bus,
@@ -253,6 +260,7 @@ async function main(): Promise<void> {
       longitude: cfg.WEATHER_LONGITUDE,
       log: weatherLog,
       onSnapshot: (snapshot) => {
+        latestForecast = snapshot;
         rainAdvisor.setForecast(snapshot);
         weatherQueue.enqueue(() => weatherArchive.saveForecast(snapshot));
       },

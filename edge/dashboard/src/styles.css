@@ -250,3 +250,5 @@ input[type='checkbox'] { width: 1.2rem; height: 1.2rem; accent-color: var(--acce
 .net-kind { font-size: 0.75rem; color: var(--muted, inherit); min-width: 9rem; }
 .net-addr { flex: 1 1 12rem; overflow-wrap: anywhere; user-select: all; }
 .net-copy { padding: 0.25rem 0.6rem; }
+.plant-dialog-backdrop { position: fixed; inset: 0; background: rgba(0,0,0,.6); display: grid; place-items: center; z-index: 100; padding: 1rem; }
+.plant-dialog { width: min(100%, 600px); max-height: 90vh; overflow: auto; }
