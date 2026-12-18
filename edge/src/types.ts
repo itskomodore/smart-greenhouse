@@ -86,7 +86,7 @@ export interface ActuatorAck {
 
 /** Repository port implemented by db-agent. */
 export interface Repo {
-  insertReading(r: Reading): Promise<void>;
+  insertReading(r: Reading, metadata?: ReadingIngestMetadata): Promise<void>;
   latestReading(node_id?: string): Promise<Reading | null>;
   readings(q: { from?: string; to?: string; limit?: number; node_id?: string }): Promise<Reading[]>;
   nodeLastSeen(): Promise<Record<string, string>>;
@@ -117,6 +117,13 @@ export interface Repo {
 
   purgeOlderThan(days: number): Promise<{ readings: number }>;
   ping(): Promise<boolean>;
+}
+
+/** Metadata preserved for the normalized sensor_messages/sensor_readings schema. */
+export interface ReadingIngestMetadata {
+  message_id?: string;
+  measured_at?: string;
+  raw_payload?: unknown;
 }
 
 export interface OutboxRow { id: number; ts: string; kind: string; payload: unknown; sent_at: string | null }

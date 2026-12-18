@@ -8,6 +8,7 @@ import {
   type IrrigationEvent,
   type OutboxRow,
   type Reading,
+  type ReadingIngestMetadata,
   type Repo,
   type Settings,
 } from '../../types.js';
@@ -43,7 +44,7 @@ export interface DbStatus {
  * Every other Repo method passes through unchanged.
  */
 export class BufferedRepo implements Repo {
-  private ring: Reading[] = [];
+  private ring: Array<{ reading: Reading; metadata?: ReadingIngestMetadata }> = [];
   private up = true;
   private downSince: number | null = null;
   private nextProbeAt = 0;
@@ -151,17 +152,17 @@ export class BufferedRepo implements Repo {
 
   // ───── readings (the buffered path) ─────
 
-  insertReading(r: Reading): Promise<void> {
+  insertReading(r: Reading, metadata?: ReadingIngestMetadata): Promise<void> {
     return this.serial(async () => {
       if (!this.up || this.ring.length > 0) {
-        this.push(r);
+        this.push(r, metadata);
         if (this.now() >= this.nextProbeAt) await this.drain();
         return;
       }
       try {
-        await this.inner.insertReading(r);
+        await this.inner.insertReading(r, metadata);
       } catch (err) {
-        this.push(r);
+        this.push(r, metadata);
         await this.markDown(err);
       }
     });
@@ -239,7 +240,7 @@ export class BufferedRepo implements Repo {
     return run;
   }
 
-  private push(r: Reading): void {
+  private push(r: Reading, metadata?: ReadingIngestMetadata): void {
     if (this.ring.length >= this.maxBuffer) {
       this.ring.shift();
       this.dropped++;
@@ -248,7 +249,7 @@ export class BufferedRepo implements Repo {
         'reading buffer full; dropped oldest buffered reading',
       );
     }
-    this.ring.push(r);
+    this.ring.push({ reading: r, metadata });
     if (!this.up) this.publishHealth();
   }
 
@@ -259,7 +260,8 @@ export class BufferedRepo implements Repo {
     const flushed = this.ring.length;
     try {
       while (this.ring.length > 0) {
-        await this.inner.insertReading(this.ring[0]!);
+        const item = this.ring[0]!;
+        await this.inner.insertReading(item.reading, item.metadata);
         this.ring.shift();
       }
     } catch (err) {
