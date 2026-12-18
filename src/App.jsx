@@ -1,9 +1,37 @@
-import { useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import {
   ArrowLeft, ArrowUpRight, Bell, CalendarDays, Check, ChevronDown, ChevronRight,
   CircleAlert, Droplet, Droplets, Flower2, Home, Leaf, MoreHorizontal, Plus,
   Radio, Search, Settings2, Sprout, Sun, Thermometer, UserRound, X,
 } from "lucide-react";
+
+const API_BASE = import.meta.env.VITE_API_URL || "/api";
+
+async function apiFetch(path, options = {}) {
+  const headers = new Headers(options.headers);
+  if (options.body !== undefined) headers.set("Content-Type", "application/json");
+  const response = await fetch(`${API_BASE}${path}`, {
+    ...options,
+    headers,
+    credentials: "include",
+    cache: "no-store",
+  });
+  let body;
+  try {
+    body = await response.json();
+  } catch {
+    body = null;
+  }
+  if (!response.ok) {
+    throw new Error(body?.message || `Edge API error (${response.status})`);
+  }
+  return body;
+}
+
+function makeId() {
+  if (typeof crypto.randomUUID === "function") return crypto.randomUUID();
+  return `frontend-${Date.now()}-${Math.random().toString(16).slice(2)}`;
+}
 
 const starterPlants = [
   {
@@ -109,14 +137,21 @@ function SectionTitle({ title, eyebrow, action, onAction }) {
   );
 }
 
-function Chart({ detailed = false }) {
+function Chart({ detailed = false, readings = [] }) {
+  const points = readings.length
+    ? readings.map((reading, index) => {
+      const x = readings.length === 1 ? 0 : (index / (readings.length - 1)) * 520;
+      const y = 126 - Math.max(0, Math.min(100, reading.soil_pct)) * 1.26;
+      return `${x},${y}`;
+    }).join(" ")
+    : "0,49 66,54 142,59 210,66 286,71 360,78 436,89 500,112";
   return (
     <div className={`chart ${detailed ? "chart-detailed" : ""}`}>
       {detailed && <div className="chart-axis"><span>60</span><span>40</span><span>20</span><span>0</span></div>}
       <svg viewBox="0 0 520 126" preserveAspectRatio="none" role="img" aria-label="Soil moisture trend">
         <defs><linearGradient id="chartFill" x1="0" x2="0" y1="0" y2="1"><stop offset="0%" stopColor="#718b69" stopOpacity=".17" /><stop offset="100%" stopColor="#718b69" stopOpacity="0" /></linearGradient></defs>
-        <path d="M0 49 C30 46 36 58 66 54 S111 51 142 59 S178 56 210 66 S257 60 286 71 S328 69 360 78 S405 76 436 89 S476 98 500 112 L520 126 L0 126Z" fill="url(#chartFill)" />
-        <path d="M0 49 C30 46 36 58 66 54 S111 51 142 59 S178 56 210 66 S257 60 286 71 S328 69 360 78 S405 76 436 89 S476 98 500 112" fill="none" stroke="#52684e" strokeWidth="3" vectorEffect="non-scaling-stroke" />
+        {readings.length ? <polygon points={`0,126 ${points} 520,126`} fill="url(#chartFill)" /> : <path d="M0 49 C30 46 36 58 66 54 S111 51 142 59 S178 56 210 66 S257 60 286 71 S328 69 360 78 S405 76 436 89 S476 98 500 112 L520 126 L0 126Z" fill="url(#chartFill)" />}
+        <polyline points={points} fill="none" stroke="#52684e" strokeWidth="3" vectorEffect="non-scaling-stroke" />
         <circle cx="500" cy="112" r="4" fill="#b8794e" stroke="#fffdf8" strokeWidth="2" vectorEffect="non-scaling-stroke" />
       </svg>
       {detailed && <div className="chart-times"><span>YEST.</span><span>10AM</span><span>6PM</span><span>2AM</span><span>NOW</span></div>}
@@ -148,45 +183,47 @@ function GardenPage({ plants, onSelect, onAdd, search, onSearch }) {
   );
 }
 
-function PlantDetail({ plant, onBack, onWater }) {
+function PlantDetail({ plant, onBack, onWater, readings }) {
   return (
     <>
       <button className="back-button" onClick={onBack}><ArrowLeft size={16} /> Back to your plants</button>
       <div className="detail-photo" style={{ backgroundImage: `url("${plantImage(plant)}")` }}>{plant.needsWater && <span className="plant-badge"><Droplet size={12} /> Needs water</span>}</div>
       <div className="detail-title"><div><span className="eyebrow">PLANT PROFILE</span><h1>{plant.name}</h1><p>{plant.species} · {plant.location}</p></div><button className="icon-button" aria-label="More options"><MoreHorizontal size={19} /></button></div>
       <section className="detail-metrics"><Metric icon={Droplets} label="Moisture" value={plant.moisture} unit="%" /><Metric icon={Sun} label="Light · lux" value={plant.light} /><Metric icon={Thermometer} label="Temperature" value={plant.temperature} unit="°" /></section>
-      <section className="panel soil-panel"><div className="panel-heading"><div><h2>Soil moisture</h2><span className="chart-legend"><i /> MOISTURE · IDEAL 35–60%</span></div><div className="range-picker"><button className="selected">24h</button><button>7d</button><button>30d</button></div></div><Chart detailed /><p className="chart-note">{plant.moisture < 35 ? "Below ideal since 6:20 AM · time for a drink." : "Looking good · soil moisture is in a healthy range."}</p></section>
+      <section className="panel soil-panel"><div className="panel-heading"><div><h2>Soil moisture</h2><span className="chart-legend"><i /> MOISTURE · IDEAL 35–60%</span></div><div className="range-picker"><button className="selected">24h</button><button>7d</button><button>30d</button></div></div><Chart detailed readings={readings} /><p className="chart-note">{plant.moisture < 35 ? "Below ideal since 6:20 AM · time for a drink." : "Looking good · soil moisture is in a healthy range."}</p></section>
       <div className="detail-lower"><section className="care-tip"><span className="tip-icon"><Sprout size={18} /></span><div><strong>A little basil wisdom</strong><p>Keep the roots gently moist. Aim for 35–60% moisture and 6 hours of bright light.</p></div></section><section className="water-cta"><div><span className="eyebrow">LAST WATERED · {plant.lastWatered.toUpperCase()}</span><strong>Ready for a little drink?</strong></div><button className="primary-button" onClick={() => onWater(plant.id)}>Water now <Droplets size={16} /></button></section></div>
     </>
   );
 }
 
-function WateringPage() {
+function WateringPage({ pumpState, onPump }) {
   const [enabled, setEnabled] = useState([true, true, false]);
-  const [watering, setWatering] = useState(true);
+  const watering = pumpState === "on";
   const toggle = (index) => setEnabled((current) => current.map((value, i) => i === index ? !value : value));
   return (
     <>
       <div className="page-intro"><div><span className="eyebrow">A GENTLE ROUTINE</span><h1>Watering</h1><p>Happy roots, without the guesswork.</p></div><button className="icon-button"><Settings2 size={18} /></button></div>
-      <section className="watering-hero"><div className="watering-top"><span className="watering-pill"><i /> {watering ? "WATERING NOW" : "PAUSED"}</span><span className="eyebrow">MANUAL · ZONE A</span></div><div className="watering-focus"><div><span className="eyebrow">HERBS · SWEET BASIL</span><h2>02:18</h2><p>{watering ? "Remaining · 5 of 10 min" : "Watering is paused"}</p></div><span className="water-ring"><Droplets size={23} />60%</span></div><button className="stop-watering" onClick={() => setWatering((current) => !current)}>{watering ? "Stop watering" : "Resume watering"} <span><Check size={15} /></span></button><span className="watering-status">WATER FLOW · {watering ? "STEADY" : "PAUSED"}</span></section>
+      <section className="watering-hero"><div className="watering-top"><span className="watering-pill"><i /> {watering ? "WATERING NOW" : "PAUSED"}</span><span className="eyebrow">MANUAL · ZONE A</span></div><div className="watering-focus"><div><span className="eyebrow">HERBS · SWEET BASIL</span><h2>{pumpState === "unknown" ? "—" : watering ? "ON" : "OFF"}</h2><p>{watering ? "Pump is running" : "Pump is stopped"}</p></div><span className="water-ring"><Droplets size={23} />{watering ? "ON" : "OFF"}</span></div><button className="stop-watering" onClick={() => onPump(watering ? "off" : "on")}>{watering ? "Stop watering" : "Resume watering"} <span><Check size={15} /></span></button><span className="watering-status">WATER FLOW · {watering ? "STEADY" : "PAUSED"}</span></section>
       <section className="watering-zones"><SectionTitle title="Your zones" eyebrow="2 ACTIVE ZONES" action="+ Add zone" /><div className="zone-card"><span className="zone-icon"><Droplets size={18} /></span><div><strong>Herbs</strong><small>Sweet basil · Kitchen sill</small><span className="zone-meta">NEXT · TOMORROW, 7:00 AM</span></div><button className={`toggle ${enabled[0] ? "on" : ""}`} onClick={() => toggle(0)} aria-label="Toggle herbs schedule"><i /></button></div><div className="zone-card"><span className="zone-icon"><Leaf size={18} /></span><div><strong>Leafy greens</strong><small>Monstera · Living room</small><span className="zone-meta">NEXT · WEDNESDAY, 8:30 AM</span></div><button className={`toggle ${enabled[1] ? "on" : ""}`} onClick={() => toggle(1)} aria-label="Toggle leafy greens schedule"><i /></button></div><div className="zone-card"><span className="zone-icon amber"><Sprout size={18} /></span><div><strong>Balcony herbs</strong><small>Rosemary · Balcony</small><span className="zone-meta">NO UPCOMING WATERING</span></div><button className={`toggle ${enabled[2] ? "on" : ""}`} onClick={() => toggle(2)} aria-label="Toggle balcony schedule"><i /></button></div></section>
       <section className="calendar-note"><CalendarDays size={18} /><div><strong>On the calendar</strong><span>7:00 AM · Herbs · Tomorrow</span><span>8:30 AM · Leafy greens · Wednesday</span></div><ArrowUpRight size={17} /></section>
     </>
   );
 }
 
-function DevicesPage({ onConnect }) {
-  const devices = [
-    ["Sprout Hub", "Kitchen · 2 watering zones", Radio, "Connected", "Strong"],
-    ["Basil sensor", "Sweet basil · Kitchen sill", Droplets, "Online", "Strong"],
-    ["Monstera sensor", "Living room · Monstera", Leaf, "Online", "Strong"],
-    ["Rosemary sensor", "Balcony · Rosemary", Sun, "Online", "Fair"],
-  ];
+function DevicesPage({ onConnect, status }) {
+  const nodes = Object.entries(status?.nodes ?? {});
+  const devices = nodes.map(([id, node]) => [
+    id,
+    node.stale ? "Sensor stale" : "Sensor online",
+    Droplets,
+    node.stale ? "Offline" : "Online",
+    `${Math.round(node.age_s)}s ago`,
+  ]);
   return (
     <>
       <div className="page-intro"><div><span className="eyebrow">CONNECTED & GROWING</span><h1>Your devices</h1><p>A healthy connection for your garden.</p></div><button className="primary-button add-plant" onClick={onConnect}><Plus size={16} /> Connect a device</button></div>
-      <section className="connection-card"><div className="connection-top"><span className="device-hub"><Radio size={20} /></span><span className="connection-live"><i /> All online</span></div><span className="eyebrow">SPROUT HUB · CONNECTED</span><h2>Your garden is in good hands.</h2><p>Last synced just now · Wi-Fi signal strong</p><div className="connection-stats"><span>4 <small>devices</small></span><span>2 <small>watering zones</small></span><span>98% <small>uptime</small></span></div></section>
-      <section><SectionTitle title="Your devices" eyebrow="4 CONNECTED" action="Manage" /><div className="device-list">{devices.map(([name, description, Icon, status, signal]) => <button className="device-row" key={name}><span className="device-icon"><Icon size={19} /></span><span className="device-copy"><strong>{name}</strong><small>{description}</small><small className="device-state"><i /> {status} · {signal} signal</small></span><ChevronRight size={17} /></button>)}</div></section>
+      <section className="connection-card"><div className="connection-top"><span className="device-hub"><Radio size={20} /></span><span className="connection-live"><i /> Edge database</span></div><span className="eyebrow">EDGE · {status?.db ? "CONNECTED" : "UNAVAILABLE"}</span><h2>Your garden is in good hands.</h2><p>{status ? `Updated ${status.now}` : "Waiting for Edge status"}</p><div className="connection-stats"><span>{devices.length} <small>devices</small></span><span>{status?.daily_runtime_s ?? 0}s <small>daily runtime</small></span><span>{status?.db ? "LIVE" : "DOWN"} <small>database</small></span></div></section>
+      <section><SectionTitle title="Your devices" eyebrow={`${devices.length} CONNECTED`} action="Manage" /><div className="device-list">{devices.map(([name, description, Icon, state, signal]) => <button className="device-row" key={name}><span className="device-icon"><Icon size={19} /></span><span className="device-copy"><strong>{name}</strong><small>{description}</small><small className="device-state"><i /> {state} · {signal}</small></span><ChevronRight size={17} /></button>)}</div></section>
       <div className="device-tip"><CircleAlert size={18} /><span><strong>A little tip</strong> Keep sensors close to your plants for the most accurate readings.</span></div>
     </>
   );
@@ -214,25 +251,21 @@ function ProfilePage({ onNavigate, onSignOut }) {
   );
 }
 
-function AuthPage({ mode, onModeChange, onSubmit }) {
-  const isRegister = mode === "register";
+function AuthPage({ onSubmit, error, busy }) {
+  const [username, setUsername] = useState("");
+  const [password, setPassword] = useState("");
   return (
     <main className="auth-page">
       <div className="auth-shell">
         <div className="auth-visual"><Logo /><div><span className="eyebrow">PLANT DREAMS, GROW HAPPINESS</span><h1>Make a little room for green.</h1><p>Your plants are happy you’re here.</p></div></div>
         <section className="auth-content">
-          <div className="auth-heading"><span className="eyebrow">{isRegister ? "A FRESH LITTLE START" : "WELCOME BACK"}</span><h2>{isRegister ? "Let’s put down roots." : "Welcome back."}</h2><p>{isRegister ? "Create your account and grow something lovely." : "Log in to your little patch of green."}</p></div>
-          <form className="auth-form" onSubmit={(event) => { event.preventDefault(); onSubmit(); }}>
-            {isRegister && <label>Full name<input autoComplete="name" placeholder="Your full name" required /></label>}
-            <label>Email address<input autoComplete="email" placeholder="you@example.com" type="email" required /></label>
-            <label>Password<input autoComplete={isRegister ? "new-password" : "current-password"} minLength={8} placeholder={isRegister ? "Create a password" : "Enter your password"} type="password" required /></label>
-            {!isRegister && <div className="auth-options"><label className="checkbox-label"><input type="checkbox" defaultChecked /> Keep me logged in</label><button type="button" className="text-button">Forgot password?</button></div>}
-            {isRegister && <label className="checkbox-label terms"><input type="checkbox" required /> I agree to the Terms of Service and Privacy Policy.</label>}
-            <button className="primary-button auth-submit">{isRegister ? "Create account" : "Log in"}<ArrowUpRight size={16} /></button>
+          <div className="auth-heading"><span className="eyebrow">WELCOME BACK</span><h2>Welcome back.</h2><p>Log in to your Edge greenhouse.</p></div>
+          <form className="auth-form" onSubmit={(event) => { event.preventDefault(); onSubmit(username, password); }}>
+            <label>Username<input autoComplete="username" placeholder="admin" value={username} onChange={(event) => setUsername(event.target.value)} required /></label>
+            <label>Password<input autoComplete="current-password" minLength={5} placeholder="Enter your password" type="password" value={password} onChange={(event) => setPassword(event.target.value)} required /></label>
+            {error && <p className="auth-error">{error}</p>}
+            <button className="primary-button auth-submit" disabled={busy}>{busy ? "Connecting…" : "Log in"}<ArrowUpRight size={16} /></button>
           </form>
-          <div className="auth-divider"><span />or continue with<span /></div>
-          <div className="social-buttons"><button type="button">Google</button><button type="button">Apple</button></div>
-          <p className="auth-switch">{isRegister ? "Already growing with us?" : "New to Sprout?"}<button onClick={() => onModeChange(isRegister ? "login" : "register")}>{isRegister ? "Log in" : "Create an account"}</button></p>
         </section>
       </div>
     </main>
@@ -248,15 +281,116 @@ export default function App() {
   const [plants, setPlants] = useState(starterPlants);
   const [selectedPlant, setSelectedPlant] = useState(null);
   const [modal, setModal] = useState("");
+  const [authChecked, setAuthChecked] = useState(false);
   const [authMode, setAuthMode] = useState("");
+  const [authUser, setAuthUser] = useState(null);
+  const [authBusy, setAuthBusy] = useState(false);
+  const [authError, setAuthError] = useState("");
+  const [backend, setBackend] = useState({ status: null, latest: null, readings: [], events: [], settings: null });
+  const [backendError, setBackendError] = useState("");
   const [search, setSearch] = useState("");
   const [toast, setToast] = useState("");
   const [newPlant, setNewPlant] = useState({ name: "", location: "" });
   const [deviceId, setDeviceId] = useState("");
   const notify = (message) => { setToast(message); window.setTimeout(() => setToast(""), 2600); };
+
+  const refreshBackend = useCallback(async () => {
+    if (!authUser) return;
+    const to = new Date().toISOString();
+    const from = new Date(Date.now() - 24 * 60 * 60 * 1000).toISOString();
+    try {
+      const [status, latest, readings, events, settings] = await Promise.all([
+        apiFetch("/status"),
+        apiFetch("/latest"),
+        apiFetch(`/readings?from=${encodeURIComponent(from)}&to=${encodeURIComponent(to)}&limit=1000`),
+        apiFetch("/events?limit=10"),
+        apiFetch("/settings"),
+      ]);
+      setBackend({ status, latest, readings: readings.readings, events: events.events, settings });
+      setBackendError("");
+    } catch (error) {
+      setBackendError(error instanceof Error ? error.message : "Cannot reach the Edge API");
+    }
+  }, [authUser]);
+
+  useEffect(() => {
+    let cancelled = false;
+    apiFetch("/auth/session")
+      .then(({ user }) => {
+        if (!cancelled) setAuthUser(user);
+      })
+      .catch(() => {
+        if (!cancelled) setAuthMode("login");
+      })
+      .finally(() => {
+        if (!cancelled) setAuthChecked(true);
+      });
+    return () => { cancelled = true; };
+  }, []);
+
+  useEffect(() => {
+    if (!authUser) return undefined;
+    refreshBackend();
+    const timer = window.setInterval(refreshBackend, 5000);
+    return () => window.clearInterval(timer);
+  }, [authUser, refreshBackend]);
+
+  useEffect(() => {
+    const reading = backend.latest?.reading;
+    if (!reading) return;
+    setPlants((current) => current.map((plant, index) => index === 0 ? {
+      ...plant,
+      moisture: Math.round(reading.soil_pct),
+      light: String(Math.round(reading.light_pct)),
+      temperature: reading.t.toFixed(1),
+      needsWater: reading.soil_pct < 35,
+    } : plant));
+  }, [backend.latest]);
+
+  const login = async (username, password) => {
+    setAuthBusy(true);
+    setAuthError("");
+    try {
+      const { user } = await apiFetch("/auth/login", {
+        method: "POST",
+        body: JSON.stringify({ username, password }),
+      });
+      setAuthUser(user);
+      setAuthMode("");
+    } catch (error) {
+      setAuthError(error instanceof Error ? error.message : "Login failed");
+    } finally {
+      setAuthBusy(false);
+    }
+  };
+
+  const signOut = async () => {
+    try {
+      await apiFetch("/auth/logout", { method: "POST", body: "{}" });
+    } catch {
+      // Clear local UI even if the edge is unavailable.
+    }
+    setAuthUser(null);
+    setAuthMode("login");
+  };
+
+  const pump = async (cmd, duration_s = 60) => {
+    try {
+      const body = cmd === "on" ? { cmd, duration_s, id: makeId() } : { cmd, id: makeId() };
+      await apiFetch("/pump?wait_ms=4000", {
+        method: "POST",
+        body: JSON.stringify(body),
+      });
+      await refreshBackend();
+      notify(cmd === "on" ? "Pump command sent." : "Pump stopped.");
+    } catch (error) {
+      notify(error instanceof Error ? error.message : "Pump command failed.");
+    }
+  };
   const navigate = (page) => { setActive(page); setSelectedPlant(null); setSearch(""); };
   const openPlant = (plant) => { setSelectedPlant(plant); setActive("garden"); window.scrollTo({ top: 0, behavior: "smooth" }); };
-  const waterPlant = (id) => {
+  const waterPlant = async (id) => {
+    await pump("on", 60);
     setPlants((current) => current.map((plant) => plant.id === id ? { ...plant, moisture: Math.min(plant.moisture + 22, 62), needsWater: false, lastWatered: "Just now" } : plant));
     setSelectedPlant((current) => current?.id === id ? { ...current, moisture: Math.min(current.moisture + 22, 62), needsWater: false, lastWatered: "Just now" } : current);
     notify("A refreshing drink for your plant.");
@@ -278,30 +412,35 @@ export default function App() {
 
   const title = selectedPlant?.name ?? [...navigation, { id: "profile", label: "Profile" }].find((item) => item.id === active)?.label;
   let page;
-  if (selectedPlant) page = <PlantDetail plant={selectedPlant} onBack={() => setSelectedPlant(null)} onWater={waterPlant} />;
+  if (selectedPlant) page = <PlantDetail plant={selectedPlant} onBack={() => setSelectedPlant(null)} onWater={waterPlant} readings={backend.readings} />;
   else if (active === "home") page = <HomePage plants={plants} onSelect={openPlant} onNavigate={navigate} onAdd={() => setModal("plant")} />;
   else if (active === "garden") page = <GardenPage plants={plants} onSelect={openPlant} onAdd={() => setModal("plant")} search={search} onSearch={setSearch} />;
-  else if (active === "watering") page = <WateringPage />;
-  else if (active === "devices") page = <DevicesPage onConnect={() => setModal("device")} />;
+  else if (active === "watering") page = <WateringPage pumpState={backend.status?.pump?.state ?? "unknown"} onPump={pump} />;
+  else if (active === "devices") page = <DevicesPage status={backend.status} onConnect={() => setModal("device")} />;
   else if (active === "alerts") page = <AlertsPage plants={plants} onNavigate={navigate} />;
-  else page = <ProfilePage onNavigate={navigate} onSignOut={() => setAuthMode("login")} />;
+  else page = <ProfilePage onNavigate={navigate} onSignOut={signOut} />;
+
+  if (!authChecked) {
+    return <main className="auth-page"><section className="auth-content"><p>Connecting to the Edge database…</p></section></main>;
+  }
 
   if (authMode) {
-    return <AuthPage mode={authMode} onModeChange={setAuthMode} onSubmit={() => { setAuthMode(""); navigate("home"); }} />;
+    return <AuthPage onSubmit={login} error={authError} busy={authBusy} />;
   }
 
   return (
     <div className="app-shell">
       <Sidebar active={selectedPlant ? "garden" : active} onNavigate={navigate} />
       <main className="main-area">
-        <header className="mobile-header"><Logo /><button className="avatar" onClick={() => navigate("profile")}>JL</button></header>
-        <header className="topbar"><div className="breadcrumb"><span>My garden</span><ChevronRight size={14} /><strong>{title}</strong></div><div className="topbar-actions"><span className="weather-chip"><Sun size={15} /> 23.4° <small>Sunny day</small></span><button className="icon-button alert-button" aria-label="Alerts" onClick={() => navigate("alerts")}><Bell size={19} /><i /></button><button className="avatar" onClick={() => navigate("profile")}>JL</button></div></header>
+        <header className="mobile-header"><Logo /><button className="avatar" onClick={() => navigate("profile")}>{authUser?.username?.slice(0, 2).toUpperCase() ?? "JL"}</button></header>
+        <header className="topbar"><div className="breadcrumb"><span>My garden</span><ChevronRight size={14} /><strong>{title}</strong></div><div className="topbar-actions"><span className="weather-chip"><Sun size={15} /> {backend.latest?.reading?.t?.toFixed(1) ?? "—"}° <small>{backend.status?.db ? "DB live" : "DB unavailable"}</small></span><button className="icon-button alert-button" aria-label="Alerts" onClick={() => navigate("alerts")}><Bell size={19} /><i /></button><button className="avatar" onClick={() => navigate("profile")}>{authUser?.username?.slice(0, 2).toUpperCase() ?? "JL"}</button></div></header>
         <div className="content-wrap"><div className="page-content">{page}</div><footer className="page-footer">Made with a little love for your plants <Sprout size={14} /></footer></div>
       </main>
       <Navigation active={selectedPlant ? "garden" : active} onNavigate={navigate} mobile />
       {modal === "plant" && <Modal title="Add a new plant" onClose={() => setModal("")}><form className="modal-form" onSubmit={addPlant}><label>What should we call it?<input autoFocus required value={newPlant.name} onChange={(event) => setNewPlant((current) => ({ ...current, name: event.target.value }))} placeholder="e.g. Little fern" /></label><label>Where does it live?<input value={newPlant.location} onChange={(event) => setNewPlant((current) => ({ ...current, location: event.target.value }))} placeholder="e.g. Bedroom shelf" /></label><button className="primary-button modal-submit"><Plus size={16} /> Add to my garden</button></form></Modal>}
-      {modal === "device" && <Modal title="Connect a device" onClose={() => setModal("")}><form className="modal-form" onSubmit={(event) => { event.preventDefault(); setModal(""); notify(`Connecting to ${deviceId}…`); setDeviceId(""); }}><p className="modal-description">Bring your plants online with a Sprout Hub or a soil sensor.</p><label>Device ID<input autoFocus required value={deviceId} onChange={(event) => setDeviceId(event.target.value)} placeholder="e.g. SPROUT-042" /></label><button className="primary-button modal-submit"><Radio size={16} /> Connect device</button></form></Modal>}
+      {modal === "device" && <Modal title="Connect a device" onClose={() => setModal("")}><form className="modal-form" onSubmit={(event) => { event.preventDefault(); setModal(""); notify(`Device ${deviceId} is registered by the Edge sensor firmware.`); setDeviceId(""); }}><p className="modal-description">Sensor devices register automatically when they send CoAP data to Edge.</p><label>Device ID<input autoFocus required value={deviceId} onChange={(event) => setDeviceId(event.target.value)} placeholder="e.g. SPROUT-042" /></label><button className="primary-button modal-submit"><Radio size={16} /> Check device</button></form></Modal>}
       {toast && <div className="toast"><span><Check size={14} /></span>{toast}</div>}
+      {backendError && <div className="toast"><span><CircleAlert size={14} /></span>{backendError}</div>}
     </div>
   );
 }
