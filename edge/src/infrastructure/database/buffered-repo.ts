@@ -119,6 +119,11 @@ export class BufferedRepo implements Repo {
     }
   }
 
+  /** Keep the fallback current after a separately committed settings transaction. */
+  rememberSettings(settings: Settings): void {
+    this.settingsCache = settings;
+  }
+
   /**
    * Alarms from the DB. When the DB is down or the read fails, resolves from the last known set
    * with db_down included (never throws because of a DB outage).

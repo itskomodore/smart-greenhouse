@@ -7,6 +7,7 @@ import { EventsList } from './components/EventsList.js';
 import { IrrigationAdvice } from './components/IrrigationAdvice.js';
 import { NetworkCard } from './components/NetworkCard.js';
 import { PumpPanel } from './components/PumpPanel.js';
+import { PlantProfile } from './components/PlantProfile.js';
 import { SettingsForm } from './components/SettingsForm.js';
 import { ChangePassword, Login, Users } from './components/Accounts.js';
 import { api, ApiError, nextSession } from './lib/api.js';
@@ -175,7 +176,7 @@ function Dashboard({ user, onLogout, onChanged, onUserChange, error }: Dashboard
             <NetworkCard />
           </>
         )}
-        {visibleTab === 'settings' && <SettingsForm canWrite={admin} />}
+        {visibleTab === 'settings' && <><PlantProfile canWrite={admin} /><SettingsForm canWrite={admin} /></>}
         {visibleTab === 'calibrate' && <Calibration canWrite={admin} />}
         {visibleTab === 'users' && <Users currentId={user.id} onCurrentUser={onUserChange} />}
         {visibleTab === 'password' && <ChangePassword required={false} onChanged={onChanged} />}

@@ -46,6 +46,8 @@ export const EnvSchema = z.object({
   WEATHER_MODE: z.enum(['disabled', 'observe', 'enabled']).default('disabled'),
   WEATHER_LATITUDE: coordinate(-90, 90),
   WEATHER_LONGITUDE: coordinate(-180, 180),
+  GEMINI_API_KEY: z.string().trim().min(1).optional(),
+  GEMINI_MODEL: z.string().regex(/^[A-Za-z0-9._-]+$/).default('gemini-2.5-flash'),
   CLOUD_ENABLED: bool.default('false'),
 }).superRefine((e, ctx) => {
   if (!LOOPBACK.includes(e.HTTP_HOST)) {

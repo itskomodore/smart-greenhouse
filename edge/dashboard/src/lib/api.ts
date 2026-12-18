@@ -15,6 +15,9 @@ import { loginSchema, changePasswordSchema, createUserSchema, updateUserSchema, 
 import { EventsQuerySchema, PumpBodySchema, PumpQuerySchema } from '../../../src/contracts/irrigation.validation.js';
 import { SettingsPatchSchema } from '../../../src/contracts/settings.validation.js';
 import { ReadingsQuerySchema } from '../../../src/contracts/sensor-http.validation.js';
+import { plantChangeSchema, plantSuggestionRequestSchema, plantSuggestionSchema, plantProfileResponseSchema, plantOptionsResponseSchema } from '../../../src/contracts/plant.js';
+import type { PlantProfile, PlantChange } from '../../../src/contracts/plant.js';
+import { z } from 'zod';
 
 function requestSchema(path: string, method = 'GET'): ZodTypeAny | undefined {
   const route = path.split('?')[0];
@@ -25,6 +28,8 @@ function requestSchema(path: string, method = 'GET'): ZodTypeAny | undefined {
   if (route?.startsWith('/api/users/') && route.endsWith('/password')) return resetPasswordSchema;
   if (route === '/api/settings' && method === 'PUT') return SettingsPatchSchema;
   if (route === '/api/pump' && method === 'POST') return PumpBodySchema;
+  if (route === '/api/plant-profile' && method === 'PUT') return plantChangeSchema;
+  if (route === '/api/plant-profile/config-suggestion') return plantSuggestionRequestSchema;
   return undefined;
 }
 
@@ -50,6 +55,9 @@ function responseSchema(path: string, method = 'GET'): ZodTypeAny | undefined {
   if (route === '/api/settings') return settingsResponseSchema;
   if (route === '/api/pump') return pumpResponseSchema;
   if (route?.startsWith('/api/calibrate/')) return calibrationResponseSchema;
+  if (route === '/api/plant-profile') return plantProfileResponseSchema;
+  if (route === '/api/plant-profile/config-options') return plantOptionsResponseSchema;
+  if (route === '/api/plant-profile/config-suggestion') return plantSuggestionSchema.extend({ settings_version: z.string().length(64) });
   return undefined;
 }
 
@@ -142,6 +150,10 @@ async function request<T>(path: string, init: RequestOpts = {}): Promise<T> {
 }
 
 export const api = {
+  plantProfile: () => request<z.infer<typeof plantProfileResponseSchema>>('/api/plant-profile'),
+  plantOptions: () => request<z.infer<typeof plantOptionsResponseSchema>>('/api/plant-profile/config-options'),
+  plantSuggestion: (profile: PlantProfile, settings_version: string) => request<z.infer<typeof plantSuggestionSchema> & { settings_version: string }>('/api/plant-profile/config-suggestion', { method: 'POST', body: JSON.stringify({ profile, settings_version }), timeoutMs: 25000 }),
+  changePlant: (body: PlantChange) => request<z.infer<typeof plantProfileResponseSchema>>('/api/plant-profile', { method: 'PUT', body: JSON.stringify(body) }),
   session: () => request<UserResponse>('/api/auth/session'),
   login: (username: string, password: string) => request<UserResponse>('/api/auth/login', { method: 'POST', body: JSON.stringify({ username, password } satisfies LoginRequest) }),
   logout: () => request<OkResponse>('/api/auth/logout', { method: 'POST' }),
