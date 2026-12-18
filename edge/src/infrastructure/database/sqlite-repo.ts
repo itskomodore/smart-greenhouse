@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import { setImmediate } from 'node:timers/promises';
 import type { DatabaseSync, SQLInputValue } from 'node:sqlite';
 import {
@@ -6,15 +7,16 @@ import {
   type AlarmCode,
   type Command,
   type IrrigationEvent,
+  type IrrigationResult,
   type OutboxRow,
   type Reading,
+  type ReadingIngestMetadata,
   type Repo,
   type Settings,
 } from '../../types.js';
 import { sqliteTransaction } from './sqlite.js';
 
 const SETTINGS_KEYS = Object.keys(SETTINGS_DEFAULTS) as (keyof Settings)[];
-const EVENT_FIELDS = ['ts_start', 'ts_end', 'trigger', 'reason', 'result'] as const;
 const SQL_NOW = "strftime('%Y-%m-%dT%H:%M:%fZ','now')";
 const RETENTION_BATCH = 1000;
 
@@ -31,11 +33,58 @@ export class SqliteRepo implements Repo {
     this.defaults = opts.settingsDefaults ?? SETTINGS_DEFAULTS;
   }
 
-  async insertReading(r: Reading): Promise<void> {
-    this.db.prepare(
-      `INSERT INTO readings (node_id, ts, t, rh, light_raw, soil_raw, soil_pct, light_pct)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
-    ).run(r.node_id, r.ts, r.t, r.rh, r.light_raw, r.soil_raw, r.soil_pct, r.light_pct);
+  async insertReading(r: Reading, metadata?: ReadingIngestMetadata): Promise<void> {
+    sqliteTransaction(this.db, () => {
+      this.db.prepare(
+        `INSERT INTO readings (node_id, ts, t, rh, light_raw, soil_raw, soil_pct, light_pct)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+      ).run(r.node_id, r.ts, r.t, r.rh, r.light_raw, r.soil_raw, r.soil_pct, r.light_pct);
+
+      this.db.prepare(
+        `INSERT INTO nodes (device_uid, status, last_seen_at, created_at)
+         VALUES (?, 'online', ?, ?)
+         ON CONFLICT(device_uid) DO UPDATE SET
+           status = 'online', last_seen_at = excluded.last_seen_at`,
+      ).run(r.node_id, r.ts, r.ts);
+      const node = this.db.prepare('SELECT node_id FROM nodes WHERE device_uid = ?').get(r.node_id) as { node_id: number };
+      const messageId = metadata?.message_id ?? randomUUID();
+      const measuredAt = metadata?.measured_at ?? r.ts;
+      const rawPayload = JSON.stringify(metadata?.raw_payload ?? {
+        t: r.t,
+        rh: r.rh,
+        light: r.light_raw,
+        soil: r.soil_raw,
+      });
+      this.db.prepare(
+        `INSERT INTO sensor_messages
+           (message_id, node_id, measured_at, received_at, raw_payload, processing_status)
+         VALUES (?, ?, ?, ?, ?, 'processed')`,
+      ).run(messageId, node.node_id, measuredAt, r.ts, rawPayload);
+
+      const insertSensor = this.db.prepare(
+        `INSERT INTO sensors (sensor_type_id, node_id, name, created_at)
+         SELECT sensor_type_id, ?, ?, ?
+         FROM sensor_types WHERE code = ?
+         ON CONFLICT(node_id, sensor_type_id) DO NOTHING`,
+      );
+      const insertReading = this.db.prepare(
+        `INSERT INTO sensor_readings (message_id, sensor_id, value, quality, measured_at)
+         SELECT ?, s.sensor_id, ?, ?, ?
+         FROM sensors s
+         JOIN sensor_types st ON st.sensor_type_id = s.sensor_type_id
+         WHERE s.node_id = ? AND st.code = ?`,
+      );
+      const metrics = [
+        ['air_temperature', 'Air temperature', r.t],
+        ['air_humidity', 'Air humidity', r.rh],
+        ['light', 'Light', r.light_pct],
+        ['soil_moisture', 'Soil moisture', r.soil_pct],
+      ] as const;
+      for (const [code, name, value] of metrics) {
+        insertSensor.run(node.node_id, name, r.ts, code);
+        insertReading.run(messageId, value, 'ok', measuredAt, node.node_id, code);
+      }
+    });
   }
 
   async latestReading(node_id?: string): Promise<Reading | null> {
@@ -73,7 +122,9 @@ export class SqliteRepo implements Repo {
         stored[row.key as string] = JSON.parse(row.value as string);
       }
     }
-    return { ...this.defaults, ...stored };
+    const settings = { ...this.defaults, ...stored };
+    this.ensureDefaultIrrigationRule(settings);
+    return settings;
   }
 
   async putSettings(patch: Partial<Settings>): Promise<Settings> {
@@ -90,15 +141,82 @@ export class SqliteRepo implements Repo {
   }
 
   async upsertCommand(c: Command): Promise<void> {
-    this.db.prepare(
-      `INSERT INTO commands (id, ts, type, state, expires_at, ack_ts, max_s, attempts, trigger, reason, last_error)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-       ON CONFLICT(id) DO UPDATE SET
-         ts = excluded.ts, type = excluded.type, state = excluded.state,
-         expires_at = excluded.expires_at, ack_ts = excluded.ack_ts, max_s = excluded.max_s,
-         attempts = excluded.attempts, trigger = excluded.trigger, reason = excluded.reason,
-         last_error = excluded.last_error`,
-    ).run(c.id, c.ts, c.type, c.state, c.expires_at, c.ack_ts, c.max_s, c.attempts, c.trigger, c.reason, c.last_error);
+    sqliteTransaction(this.db, () => {
+      const actuatorId = this.ensureDefaultPump(c.ts);
+      this.db.prepare(
+        `INSERT INTO commands (id, ts, type, state, expires_at, ack_ts, max_s, attempts, trigger, reason, last_error, actuator_id)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+         ON CONFLICT(id) DO UPDATE SET
+           ts = excluded.ts, type = excluded.type, state = excluded.state,
+           expires_at = excluded.expires_at, ack_ts = excluded.ack_ts, max_s = excluded.max_s,
+           attempts = excluded.attempts, trigger = excluded.trigger, reason = excluded.reason,
+           last_error = excluded.last_error, actuator_id = COALESCE(commands.actuator_id, excluded.actuator_id)`,
+      ).run(c.id, c.ts, c.type, c.state, c.expires_at, c.ack_ts, c.max_s, c.attempts, c.trigger, c.reason, c.last_error, actuatorId);
+      if (c.attempts > 0) {
+        const sendResult = c.state === 'sent' || c.state === 'acked' ? 'sent' : 'timeout';
+        this.db.prepare(
+          `INSERT OR IGNORE INTO command_attempts
+             (command_id, attempt_number, sent_at, send_result, error_message)
+           VALUES (?, ?, ?, ?, ?)`,
+        ).run(c.id, c.attempts, c.ts, sendResult, c.last_error);
+      }
+      if (c.type === 'pump_on' || c.type === 'pump_off') {
+        const desired = c.type === 'pump_on' ? 'on' : 'off';
+        const acknowledged = c.state === 'acked' ? desired : 'unknown';
+        const current = this.db.prepare(
+          'SELECT desired_state, acknowledged_state, reported_state, reported_at FROM actuator_state_current WHERE actuator_id = ?',
+        ).get(actuatorId) as {
+          desired_state: string;
+          acknowledged_state: string;
+          reported_state: string;
+          reported_at: string | null;
+        } | undefined;
+        const reported = c.state === 'acked' ? desired : current?.reported_state ?? 'unknown';
+        const source = c.trigger === 'manual' ? 'manual' : 'edge';
+        if (current?.desired_state !== desired) {
+          this.db.prepare(
+            `INSERT INTO actuator_state_history
+               (actuator_id, state_kind, old_state, new_state, source, changed_at)
+             VALUES (?, 'desired', ?, ?, ?, ?)`,
+          ).run(actuatorId, current?.desired_state ?? 'unknown', desired, source, c.ts);
+        }
+        if (c.state === 'acked' && current?.acknowledged_state !== acknowledged) {
+          this.db.prepare(
+            `INSERT INTO actuator_state_history
+               (actuator_id, state_kind, old_state, new_state, source, changed_at)
+             VALUES (?, 'acknowledged', ?, ?, 'device', ?)`,
+          ).run(actuatorId, current?.acknowledged_state ?? 'unknown', acknowledged, c.ack_ts ?? c.ts);
+        }
+        if (c.state === 'acked' && current?.reported_state !== reported) {
+          this.db.prepare(
+            `INSERT INTO actuator_state_history
+               (actuator_id, state_kind, old_state, new_state, source, changed_at)
+             VALUES (?, 'reported', ?, ?, 'device', ?)`,
+          ).run(actuatorId, current?.reported_state ?? 'unknown', reported, c.ack_ts ?? c.ts);
+        }
+        this.db.prepare(
+          `INSERT INTO actuator_state_current
+             (actuator_id, desired_state, acknowledged_state, reported_state,
+              desired_at, acknowledged_at, reported_at)
+           VALUES (?, ?, ?, ?, ?, ?, ?)
+           ON CONFLICT(actuator_id) DO UPDATE SET
+             desired_state = excluded.desired_state,
+             acknowledged_state = excluded.acknowledged_state,
+             reported_state = excluded.reported_state,
+             desired_at = excluded.desired_at,
+             acknowledged_at = excluded.acknowledged_at,
+             reported_at = excluded.reported_at`,
+        ).run(
+          actuatorId,
+          desired,
+          acknowledged,
+          reported,
+          c.ts,
+          c.ack_ts,
+          c.state === 'acked' ? c.ack_ts : current?.reported_at ?? null,
+        );
+      }
+    });
   }
 
   async getCommand(id: string): Promise<Command | null> {
@@ -111,28 +229,67 @@ export class SqliteRepo implements Repo {
   }
 
   async insertEvent(e: Omit<IrrigationEvent, 'id'>): Promise<number> {
-    const result = this.db.prepare(
-      'INSERT INTO irrigation_events (ts_start, ts_end, trigger, reason, result) VALUES (?, ?, ?, ?, ?)',
-    ).run(e.ts_start, e.ts_end, e.trigger, e.reason, e.result);
-    return Number(result.lastInsertRowid);
+    return sqliteTransaction(this.db, () => {
+      const actuatorId = this.ensureDefaultPump(e.ts_start);
+      const ruleId = e.trigger === 'auto'
+        ? (this.db.prepare(
+          "SELECT rule_id FROM irrigation_rules WHERE name = 'default-soil-moisture' AND is_active = 1 LIMIT 1",
+        ).get() as { rule_id: number } | undefined)?.rule_id ?? null
+        : null;
+      const result = this.db.prepare(
+        `INSERT INTO irrigation_sessions
+          (actuator_id, rule_id, trigger_type, trigger_reason, started_at, ended_at,
+           planned_duration_sec, actual_duration_sec, status, result_note, created_at)
+         VALUES (?, ?, ?, ?, ?, ?, 1, ?, ?, ?, ?)`,
+      ).run(
+        actuatorId,
+        ruleId,
+        e.trigger,
+        e.reason,
+        e.ts_start,
+        e.ts_end,
+        durationSeconds(e.ts_start, e.ts_end),
+        sessionStatus(e.result),
+        e.reason,
+        e.ts_start,
+      );
+      return Number(result.lastInsertRowid);
+    });
   }
 
   async updateEvent(id: number, patch: Partial<IrrigationEvent>): Promise<void> {
-    const fields = EVENT_FIELDS.filter((field) => patch[field] !== undefined);
-    if (!fields.length) return;
-    const sets = fields.map((field) => `"${field}" = ?`).join(', ');
-    this.db.prepare(`UPDATE irrigation_events SET ${sets} WHERE id = ?`)
-      .run(...fields.map((field) => patch[field] as SQLInputValue), id);
+    const current = this.db.prepare('SELECT started_at, ended_at, status FROM irrigation_sessions WHERE session_id = ?')
+      .get(id) as { started_at: string; ended_at: string | null; status: string } | undefined;
+    if (!current) return;
+    const startedAt = patch.ts_start ?? current.started_at;
+    const endedAt = patch.ts_end ?? current.ended_at;
+    const status = patch.result === undefined ? current.status : sessionStatus(patch.result);
+    const reason = patch.reason;
+    this.db.prepare(
+      `UPDATE irrigation_sessions SET
+         started_at = ?, ended_at = ?, status = ?,
+         actual_duration_sec = ?,
+         result_note = COALESCE(?, result_note)
+       WHERE session_id = ?`,
+    ).run(startedAt, endedAt, status, durationSeconds(startedAt, endedAt), reason ?? null, id);
   }
 
   async recentEvents(limit: number): Promise<IrrigationEvent[]> {
-    return this.db.prepare('SELECT * FROM irrigation_events ORDER BY ts_start DESC LIMIT ?')
-      .all(Math.max(1, Math.floor(limit))) as unknown as IrrigationEvent[];
+    const rows = this.db.prepare(
+      `SELECT session_id AS id, started_at AS ts_start, ended_at AS ts_end,
+              trigger_type AS trigger, trigger_reason AS reason, status AS result
+       FROM irrigation_sessions ORDER BY started_at DESC LIMIT ?`,
+    ).all(Math.max(1, Math.floor(limit)));
+    return rows as unknown as IrrigationEvent[];
   }
 
   async openEvent(): Promise<EventRow | null> {
-    return this.db.prepare("SELECT * FROM irrigation_events WHERE result = 'running' ORDER BY ts_start DESC LIMIT 1")
-      .get() as unknown as EventRow | undefined ?? null;
+    return this.db.prepare(
+      `SELECT session_id AS id, started_at AS ts_start, ended_at AS ts_end,
+              trigger_type AS trigger, trigger_reason AS reason, status AS result
+       FROM irrigation_sessions WHERE status = 'running'
+       ORDER BY started_at DESC LIMIT 1`,
+    ).get() as unknown as EventRow | undefined ?? null;
   }
 
   async runtimeSecondsSince(since: string): Promise<number> {
@@ -147,9 +304,9 @@ export class SqliteRepo implements Repo {
     const now = Date.now();
     const start = Date.parse(since);
     const query = closed
-      ? 'SELECT ts_start, ts_end FROM irrigation_events WHERE ts_end > ?'
-      : `SELECT ts_start, ts_end FROM irrigation_events WHERE ts_end > ?
-         UNION ALL SELECT ts_start, ts_end FROM irrigation_events WHERE result = 'running' AND ts_end IS NULL`;
+      ? 'SELECT started_at AS ts_start, ended_at AS ts_end FROM irrigation_sessions WHERE ended_at > ?'
+      : `SELECT started_at AS ts_start, ended_at AS ts_end FROM irrigation_sessions WHERE ended_at > ?
+         UNION ALL SELECT started_at AS ts_start, ended_at AS ts_end FROM irrigation_sessions WHERE status = 'running' AND ended_at IS NULL`;
     let totalMs = 0;
     for (const row of this.db.prepare(query).all(new Date(start).toISOString())) {
       const end = row.ts_end === null ? now : Date.parse(row.ts_end as string);
@@ -160,7 +317,7 @@ export class SqliteRepo implements Repo {
   }
 
   async lastEventEnd(): Promise<string | null> {
-    const row = this.db.prepare('SELECT MAX(ts_end) AS end FROM irrigation_events').get();
+    const row = this.db.prepare('SELECT MAX(ended_at) AS end FROM irrigation_sessions').get();
     return (row?.end as string | null | undefined) ?? null;
   }
 
@@ -213,6 +370,44 @@ export class SqliteRepo implements Repo {
     }
   }
 
+  /** The current deployment has one pump. Keep its registry row stable for normalized commands/sessions. */
+  private ensureDefaultPump(now: string): number {
+    this.db.prepare(
+      `INSERT INTO nodes (device_uid, name, status, last_seen_at, is_active, created_at)
+       VALUES ('edge-actuator', 'Main actuator node', 'unknown', NULL, 1, ?)
+       ON CONFLICT(device_uid) DO NOTHING`,
+    ).run(now);
+    const node = this.db.prepare("SELECT node_id FROM nodes WHERE device_uid = 'edge-actuator'")
+      .get() as { node_id: number };
+    this.db.prepare(
+      `INSERT INTO actuators
+         (node_id, actuator_type, channel, name, max_run_seconds, is_active, created_at)
+       VALUES (?, 'pump', 'pump', 'Main pump', 60, 1, ?)
+       ON CONFLICT(node_id, channel) DO NOTHING`,
+    ).run(node.node_id, now);
+    const actuator = this.db.prepare(
+      "SELECT actuator_id FROM actuators WHERE node_id = ? AND channel = 'pump'",
+    ).get(node.node_id) as { actuator_id: number };
+    return actuator.actuator_id;
+  }
+
+  private ensureDefaultIrrigationRule(settings: Settings): void {
+    sqliteTransaction(this.db, () => {
+      this.db.prepare(
+        `INSERT INTO irrigation_rules
+           (sensor_type_id, name, operator, threshold_low, threshold_high,
+            priority, is_active, updated_at)
+         SELECT sensor_type_id, 'default-soil-moisture', 'between', ?, ?, 100, ?, ?
+         FROM sensor_types WHERE code = 'soil_moisture'
+         ON CONFLICT(sensor_type_id, name) DO UPDATE SET
+           threshold_low = excluded.threshold_low,
+           threshold_high = excluded.threshold_high,
+           is_active = excluded.is_active,
+           updated_at = excluded.updated_at`,
+      ).run(settings.low_threshold, settings.high_threshold, settings.auto_enabled ? 1 : 0, new Date().toISOString());
+    });
+  }
+
   async ping(): Promise<boolean> {
     try {
       this.db.prepare('SELECT 1 FROM schema_migrations LIMIT 1').get();
@@ -221,4 +416,13 @@ export class SqliteRepo implements Repo {
       return false;
     }
   }
+}
+
+function sessionStatus(result: IrrigationResult): 'running' | 'completed' | 'stopped' | 'aborted' | 'failed' {
+  return result;
+}
+
+function durationSeconds(start: string, end: string | null): number | null {
+  if (end === null) return null;
+  return Math.max(0, Math.round((Date.parse(end) - Date.parse(start)) / 1000));
 }

@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import type { IncomingMessage, OutgoingMessage } from 'coap';
 import type { Reading } from '../../../types.js';
 import { reply } from '../../../infrastructure/coap/response.js';
@@ -40,7 +41,11 @@ export function createSensorCoapController(deps: CoapIngestDeps, now: () => Date
     }
 
     try {
-      await repo.insertReading(reading);
+      await repo.insertReading(reading, {
+        message_id: randomUUID(),
+        measured_at: reading.ts,
+        raw_payload: v.value,
+      });
     } catch (err) {
       log.error({ err: errMessage(err), node_id: reading.node_id }, 'coap: store failed');
       return reply(res, '5.00', CONTENT_TEXT, 'storage unavailable');
