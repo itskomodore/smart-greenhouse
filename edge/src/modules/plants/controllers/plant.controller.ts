@@ -2,6 +2,7 @@ import type { RouteHandlerMethod } from 'fastify';
 import { plantChangeSchema, plantSuggestionRequestSchema } from '../../../contracts/plant.js';
 import { errorBody } from '../../../infrastructure/http/errors.js';
 import { TokenBucket } from '../../../infrastructure/http/rate-limit.js';
+import { OpenRouterError } from '../../../integrations/openrouter/adapter.js';
 import { createPlantService, PlantConflict, PlantInvalid, type PlantServiceDeps } from '../services/plant.service.js';
 
 export function createPlantController(deps: PlantServiceDeps) {
@@ -22,6 +23,17 @@ export function createPlantController(deps: PlantServiceDeps) {
     try { return await service.suggest(input.data.profile, input.data.settings_version); }
     catch (err) {
       deps.log?.warn({ err }, 'plant suggestion failed');
+      if (err instanceof OpenRouterError) {
+        if (err.kind === 'rate_limited') {
+          return reply.code(429).send(errorBody('rate_limited', 'AI provider is temporarily rate-limited. Try again in a moment.'));
+        }
+        if (err.kind === 'auth') {
+          return reply.code(502).send(errorBody('ai_unavailable', 'OpenRouter API key was rejected'));
+        }
+        if (err.kind === 'timeout') {
+          return reply.code(504).send(errorBody('ai_timeout', 'AI request timed out. Try again.'));
+        }
+      }
       return reply.code(502).send(errorBody('ai_unavailable', 'Could not generate a valid suggestion'));
     }
   };

@@ -99,4 +99,25 @@ describe('plant configuration', () => {
     expect(result.json().suggested_patch).toEqual({ low_threshold: 25 });
     expect(h.store.state()).toEqual(before);
   });
+  it('tolerates prose around fenced JSON, extra keys, numeric strings/floats, and long reason', async () => {
+    const h = await setup('test-key'); const before = h.store.state();
+    const longReason = 'A'.repeat(2400);
+    const content = `Here is the recommendation:\n\`\`\`json\n{"suggested_patch":{"low_threshold":"28","max_run_s":45.4,"min_interval_s":"1800.6"},"reason":"${longReason}","extra_note":"ignored"}\n\`\`\`\nHope this helps!`;
+    vi.stubGlobal('fetch', vi.fn(async () => new Response(JSON.stringify({ choices: [{ message: { content } }] }), { status: 200 })));
+    const result = await h.api.app.inject({ method: 'POST', url: '/api/plant-profile/config-suggestion', headers: roleHeader('admin'), payload: { profile, settings_version: before.version } });
+    expect(result.statusCode).toBe(200);
+    const body = result.json();
+    expect(body.suggested_patch).toEqual({ low_threshold: 28, max_run_s: 45, min_interval_s: 1801 });
+    expect(body.reason).toHaveLength(2000);
+    expect(body.missing_information).toEqual([]);
+    expect(h.store.state()).toEqual(before);
+  });
+  it('returns 429 rate_limited when OpenRouter responds with HTTP 429', async () => {
+    const h = await setup('test-key'); const before = h.store.state();
+    vi.stubGlobal('fetch', vi.fn(async () => new Response('rate limited', { status: 429 })));
+    const result = await h.api.app.inject({ method: 'POST', url: '/api/plant-profile/config-suggestion', headers: roleHeader('admin'), payload: { profile, settings_version: before.version } });
+    expect(result.statusCode).toBe(429);
+    expect(result.json().error).toBe('rate_limited');
+    expect(h.store.state()).toEqual(before);
+  });
 });
