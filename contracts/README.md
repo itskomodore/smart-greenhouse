@@ -6,6 +6,6 @@ These contracts describe the current wire behavior shared by the participating c
 - [Edge to actuator (CoAP)](edge-actuator.md)
 - [Dashboard to edge (HTTP and SSE)](dashboard-edge.md)
 
-The TypeScript and C implementations are maintained separately; these documents do not by themselves guarantee conformance. The sensor contract records a known mismatch on failed readings.
+The TypeScript and C implementations are maintained separately. The sensor contract covers complete reports and failures of either measurement group.
 
 [Examples](examples/) are exercised against the edge implementation in `edge/test/contract/`. Firmware-side conformance is not yet automated.

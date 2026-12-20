@@ -6,26 +6,29 @@ The edge is one Node.js process running locally on the Raspberry Pi. It receives
 
 Sensor firmware → `src/modules/sensors/routes/sensor-coap.routes.ts` → sensor validation and normalization → shared SQLite storage → dashboard HTTP and SSE.
 
-The event bus also sends readings to `src/modules/irrigation/`, whose rules and controller issue commands through `src/integrations/actuator/`. HTTP endpoints live in each module's `routes/`; shared HTTP, database, CoAP transport, clock, event bus and logging are in `src/infrastructure/`; process shutdown lives in `src/lifecycle/`. `src/integrations/cloud/` is a placeholder, not a cloud backend. `src/main.ts` wires these components together.
+The event bus also sends readings to `src/modules/irrigation/`, whose rules and controller issue commands through `src/integrations/actuator/`. HTTP endpoints live in each module's `routes/`; shared HTTP, database, CoAP transport, clock, event bus and logging are in `src/infrastructure/`; process shutdown lives in `src/lifecycle/`. `src/integrations/cloud/` sends queued events to the optional [Cloud monitor](../README.md#local-cloud-monitor). `src/main.ts` wires these components together.
 
 Each module keeps HTTP or CoAP route registration in `routes/` and request handlers in `controllers/`. Domain services and specialized repositories live under `services/` and `repositories/` when needed; the SQLite repository and other shared components stay in `infrastructure/`. Irrigation rules remain pure in `modules/irrigation/rules/`.
 
 `src/contracts/` contains Zod schemas and TypeScript contracts shared by the edge and dashboard. The edge validates API requests, response payloads, sensor payloads and actuator replies; the dashboard validates request bodies, response payloads and SSE events. Shared telemetry and account types are derived from Zod. Firmware is written in C and does not import these TypeScript contracts; cross-device behavior is documented in the repository-root `contracts/`.
 
-The dashboard uses HTTP on localhost in development. On a deployed Pi, Caddy terminates HTTPS and proxies to the loopback HTTP listener. Firmware uses CoAP/UDP over Thread. The shared wire contracts are in [contracts/](../contracts/README.md).
+Sprout (`../frontend`) is served at `/` and the classic dashboard (`dashboard/`) at `/classic/`. Both use the same `/api` and session cookie. On a deployed Pi, Caddy terminates HTTPS and proxies to the loopback HTTP listener. Firmware uses CoAP/UDP over Thread. The shared wire contracts are in [contracts/](../contracts/README.md).
 
 ## Development
 
-Requires Node 22.13+ and pnpm. In this directory:
+Use Node 22.13+, npm and pnpm. Run these commands from `edge/`.
 
 ```sh
+npm --prefix ../frontend ci
 pnpm install --frozen-lockfile
 pnpm typecheck
 pnpm test
 pnpm dev
 ```
 
-Create the initial admin as described in the [root README](../README.md). Use `pnpm mock-actuator` to exercise pump commands without hardware; `../sim/` supplies a simulated sensor. See the [development guide](../docs/DEVELOPMENT.md) for environment settings, troubleshooting, and safety invariants.
+`pnpm build` packages the server, migrations and both browser builds in `dist/`. Use `pnpm start` to serve that build or `pnpm build:dashboard` to rebuild just the browser assets.
+
+Create the initial admin as described in the [root README](../README.md). Use `pnpm mock-actuator` to exercise pump commands without hardware. `../sim/` supplies a simulated sensor. See the [development guide](../docs/DEVELOPMENT.md) for environment settings, troubleshooting, and safety invariants.
 
 Backend tests are grouped in `test/unit/`, `test/integration/`, `test/scenarios/`, `test/contract/`, and `test/support/`. Dashboard tests remain alongside dashboard code.
 

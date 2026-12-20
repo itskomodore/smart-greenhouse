@@ -49,7 +49,25 @@ export const EnvSchema = z.object({
   OPENROUTER_API_KEY: z.string().trim().min(1).optional(),
   OPENROUTER_MODEL: z.string().regex(/^[A-Za-z0-9._:/-]+$/).default('google/gemma-4-26b-a4b-it:free'),
   CLOUD_ENABLED: bool.default('false'),
+  CLOUD_URL: z.string().optional(),
+  CLOUD_EDGE_ID: z.string().optional(),
+  CLOUD_TOKEN: z.string().optional(),
 }).superRefine((e, ctx) => {
+  if (e.CLOUD_ENABLED) {
+    try {
+      const url = new URL(e.CLOUD_URL ?? '');
+      if (url.origin !== e.CLOUD_URL || (url.protocol !== 'https:' &&
+          !(url.protocol === 'http:' && LOOPBACK.includes(url.hostname)))) throw new Error();
+    } catch {
+      ctx.addIssue({ code: 'custom', path: ['CLOUD_URL'], message: 'Expected HTTPS origin or local HTTP origin' });
+    }
+    if (!/^[a-zA-Z0-9_-]{1,64}$/.test(e.CLOUD_EDGE_ID ?? '')) {
+      ctx.addIssue({ code: 'custom', path: ['CLOUD_EDGE_ID'], message: 'Set a unique Edge identifier' });
+    }
+    if (!/^[A-Za-z0-9_-]{32,128}$/.test(e.CLOUD_TOKEN ?? '')) {
+      ctx.addIssue({ code: 'custom', path: ['CLOUD_TOKEN'], message: 'Set a dedicated 32–128 character token' });
+    }
+  }
   if (!LOOPBACK.includes(e.HTTP_HOST)) {
     ctx.addIssue({ code: 'custom', path: ['HTTP_HOST'], message: 'HTTP_HOST must be a loopback address' });
   }

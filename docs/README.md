@@ -43,7 +43,7 @@ command (persisted first) → actuator. Every decision carries a human-readable 
 Process and memory: one Node process (`dist/main.js`), `--max-old-space-size=160`, systemd
 `MemoryMax=300M`. Steady RSS target is under 200 MB. No Docker. Everything runs under systemd.
 
-Code map (`edge/src`): `modules/` groups sensors, irrigation, accounts, settings and weather; `integrations/` contains the actuator adapter and cloud stub; `infrastructure/` provides shared SQLite, HTTP, CoAP, clock, bus and logging. `main.ts` wires them together. The dashboard is in `edge/dashboard/`; `sim/` is a fake sensor.
+In `edge/src`, `modules/` groups sensors, irrigation, accounts, settings and weather. `integrations/` contains the actuator adapter and Cloud gateway. `infrastructure/` provides shared SQLite, HTTP, CoAP, clock, bus and logging. `main.ts` wires them together. Sprout lives in `frontend/`, the classic dashboard in `edge/dashboard/` and the sensor simulator in `sim/`.
 
 ---
 
@@ -53,7 +53,7 @@ The greenhouse must keep watering safely with no internet, and it must keep runn
 database down for a while. Concretely:
 
 - **No cloud dependency in the control path.** Rules, actuation, dashboard and history are all
-  local. `CLOUD_ENABLED=false` is the default, and the outbox only accumulates rows (ADR 004).
+  local. `CLOUD_ENABLED=false` is the default. See the [Cloud setup](../README.md#local-cloud-monitor).
 - **Database down:** readings go to a bounded in-memory ring (`DB_BUFFER_MAX`, oldest dropped with a
   warning) and are flushed in order on recovery. New irrigation starts are refused. Pump OFF still
   works (manual, shutdown, recovery). The DB is probed every 5 s.
@@ -62,29 +62,32 @@ database down for a while. Concretely:
 - **Actuator unreachable:** commands retry (3 attempts with backoff), then fail visibly. The
   actuator's own `max_s` timer is the last line.
 
-Plan on the Pi running with no internet. Nothing in `deploy/install.sh` needs a live internet
-connection after the first install, except the apt and NodeSource steps (run them once, online).
+Both dashboards serve local images, scripts, styles and fonts. Running Edge on the LAN works offline.
+Installation and upgrades need network access for apt, NodeSource and any uncached npm and pnpm packages.
 
 ---
 
 ## 3. Quickstart (development)
 
-Requirements: Node 22.13 or newer and pnpm via corepack (`corepack enable pnpm`).
+Use Node 22.13 or newer, npm and pnpm via Corepack (`corepack enable pnpm`).
 SQLite is built into Node. `jq` is optional for the runbook.
 
 ### 3.2 Edge service
 
 ```sh
+npm --prefix frontend ci
 cd edge
-pnpm install
+pnpm install --frozen-lockfile
 cp .env.example .env            # optional local settings
 pnpm dev                        # builds dashboard, runs migrations, starts CoAP :5683 and HTTP :8080
 ```
 
 Create the first administrator from `edge/` with `pnpm exec tsx src/infrastructure/database/manage-users.ts bootstrap`. The command loads the same local configuration as Edge and respects any `DB_PATH` exported in the shell. Passwords are prompted without echo. The `.env` file is gitignored.
 
-Open the dashboard at `http://localhost:8080`. While edge is running, `cd edge && pnpm build:dashboard`
-rebuilds the UI. Reload the page to see changes. Run `pnpm typecheck && pnpm test` from `edge/`
+Open Sprout at `http://localhost:8080/`. The Edge dashboard link opens `/classic/` for
+calibration, pump controls, settings and accounts. Both UIs share the Edge login.
+While Edge is running, `cd edge && pnpm build:dashboard` rebuilds both UIs.
+Reload the page to see changes. Run `pnpm typecheck && pnpm test` from `edge/`
 to check both edge and dashboard. `pnpm build` outputs `dist/main.js` and
 `dist/dashboard` and packages the SQLite migrations. The static asset directory defaults
 to `dist/dashboard` and can be overridden with `DASHBOARD_DIR`.
@@ -137,12 +140,17 @@ sudo ./deploy/install.sh --http-host 192.168.1.50 --actuator-host 192.168.1.60
 - `--with-mock-actuator`: installs and starts a FAKE pump on loopback. Never use it with a real
   pump. Use it only for a bench test.
 
-What the installer does, in order: apt packages, NodeSource Node LTS (`NODE_MAJOR`, default 24),
-pnpm via corepack, the `greenhouse` system user, `/etc/greenhouse/edge.env` (0600, root), the
-a SQLite state directory and DB path, a build of edge including the
-dashboard from this checkout, a runtime tree in `/opt/greenhouse` (dist, migrations, production
-dependencies), migrations, the systemd units, the journald drop-in, then enable,
-start and a `/healthz` check.
+The installer sets up apt packages, NodeSource Node LTS (`NODE_MAJOR`, default 24), npm,
+pnpm via Corepack, the `greenhouse` user, `/etc/greenhouse/edge.env` (0600, root) and SQLite storage.
+It runs `npm ci` in `frontend/` and a frozen pnpm install in `edge/` as the invoking user.
+It builds and checks the server and both entry pages before stopping Edge. It stages the compiled
+output and production dependencies under `/opt/greenhouse`, runs migrations, installs the units
+and journald drop-in and starts the services. No frontend service is required.
+
+After `/healthz` succeeds, the installer checks that HTTPS serves the installed HTML at
+`https://<pi-lan-ip>/` and `https://<pi-lan-ip>/classic/`. A custom `DASHBOARD_DIR` skips
+these two checks. To switch to the bundled UIs, set `DASHBOARD_DIR=/opt/greenhouse/edge/dist/dashboard`
+in `/etc/greenhouse/edge.env` and restart `greenhouse-edge`.
 
 It is idempotent. Re-run it after `git pull` to upgrade. It refuses to run as a non-root user. It
 never prints a secret. An existing legacy `DATABASE_URL` is preserved in `/etc/greenhouse/edge.env`.
@@ -298,12 +306,8 @@ sudo systemctl start greenhouse-edge
 
 - `RETENTION_DAYS` (env, default 90) seeds the DB setting `retention_days`. Change it at runtime
   through `PUT /api/settings`. The DB value wins.
-- A daily job deletes **readings** older than that. It does not touch events, commands, alarms or
-  the outbox, so irrigation history is kept.
-- `0` or a negative value disables the purge (logged as a warning).
-- Growth: about one row per node per reporting interval. At a 5 s interval, a single node
-  produces roughly 17,000 rows a day. Plan the DB disk accordingly, and check
-  `SELECT pg_size_pretty(pg_database_size('greenhouse'));`.
+- Every six hours the retention job deletes expired readings, sensor messages and their metric rows. Irrigation sessions and commands are preserved. Set retention to zero to disable it.
+- A full report creates one summary, one message and four metric rows. Monitor the SQLite file and WAL size when changing measurement frequency.
 
 ### 5.6 Account recovery
 
@@ -355,7 +359,7 @@ to 0..100. The defaults (3000 dry, 1200 wet) are placeholders and must be replac
 
 Procedure:
 
-1. Open the dashboard, Calibrate tab. Confirm the raw soil value updates live.
+1. Open `/classic/#calibrate` and confirm the raw soil value updates live.
 2. **Dry point.** Hold the probe in free air at room temperature, dry, for about 30 s until the
    raw value is stable. Press the **DRY** capture button. The reading must be less than 60 s old. Otherwise the
    API returns `409 no_recent_reading`.
@@ -475,11 +479,10 @@ The edge does not care what the actuator is, only that it answers with the contr
 - **No CoAP authentication or DTLS on sensor ingest.** Anyone on the Thread network can post a
   reading. The mitigation is Thread network security (commissioning credentials). Do not expose
   `COAP_PORT` to anything else.
-- **Outbox is unbounded.** Nothing consumes it yet (`CLOUD_ENABLED=false`), and the producer is not
-  wired. Rows accumulate. Add a cap or retention before enabling the cloud.
+- **Offline backlog.** Cloud sync retains unacknowledged alarms and watering events. Monitor free disk space if the receiving server is unreachable for long periods.
 - **API error mapping.** A DB-down start refusal is reported as `409 daily_cap_reached` (section 7.1).
 - **Actuator CoAP has no application-level authentication.** Restrict network access to trusted hosts.
-- **Single pump, single probe.** There is no per-zone logic. One sensor drives one pump.
+- **Single pump.** Per-node display and history are independent. Automatic control still uses the shared controller and its latest accepted sample.
 - **ACTUATOR_HOST defaults to loopback.** Nothing listens there in production unless the mock is
   enabled. Set it explicitly when the driver is installed.
 - **Time-zone dependence.** The daily budget uses the OS zone, and a wrong zone moves the reset

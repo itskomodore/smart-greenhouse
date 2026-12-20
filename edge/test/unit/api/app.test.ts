@@ -31,6 +31,9 @@ beforeAll(() => {
   mkdirSync(join(dashDir, 'assets'));
   writeFileSync(join(dashDir, 'index.html'), '<!doctype html><title>dash</title>');
   writeFileSync(join(dashDir, 'assets', 'app.0a1b2c3d.js'), 'console.log(1)');
+  mkdirSync(join(dashDir, 'classic', 'assets'), { recursive: true });
+  writeFileSync(join(dashDir, 'classic', 'index.html'), '<!doctype html><title>classic</title>');
+  writeFileSync(join(dashDir, 'classic', 'assets', 'app.0a1b2c3d.js'), 'console.log(2)');
   writeFileSync(join(dashDir, 'favicon.txt'), 'icon');
 });
 
@@ -393,6 +396,15 @@ describe('settings', () => {
 });
 
 describe('POST /api/calibrate/{dry|wet}', () => {
+  it('cannot capture a missing soil sample even if the report is fresh', async () => {
+    const h = await harness();
+    h.repo.rows.push(makeReading({ soil_raw: null, soil_pct: null, light_raw: null, light_pct: null }));
+    const res = await api(h).app.inject({ method: 'POST', url: '/api/calibrate/dry', headers: authHeader });
+    expect(res.statusCode).toBe(409);
+    expect(res.json().error).toBe('no_recent_reading');
+    expect(h.repo.settings.soil_dry_raw).toBe(SETTINGS_DEFAULTS.soil_dry_raw);
+  });
+
   it('captures the latest raw soil reading into soil_dry_raw', async () => {
     const h = await harness();
     h.repo.rows.push(makeReading({ soil_raw: 2900, ts: new Date(T0 - 2_000).toISOString() }));
@@ -659,6 +671,21 @@ describe('dashboard and fallbacks', () => {
     expect(asset.headers['cache-control']).toBe('public, max-age=31536000, immutable');
   });
 
+  it('serves classic HTML and assets independently of the main frontend', async () => {
+    const h = await harness({ dashboardDir: dashDir });
+    for (const url of ['/classic/', '/classic', '/classic/history?range=week']) {
+      const res = await api(h).app.inject({ method: 'GET', url });
+      expect(res.statusCode).toBe(200);
+      expect(res.headers['cache-control']).toBe('no-cache');
+      expect(res.body).toContain('<title>classic</title>');
+    }
+    const asset = await api(h).app.inject({ method: 'GET', url: '/classic/assets/app.0a1b2c3d.js' });
+    expect(asset.body).toBe('console.log(2)');
+    expect(asset.headers['cache-control']).toContain('immutable');
+    const missing = await api(h).app.inject({ method: 'GET', url: '/classic/assets/missing.js' });
+    expect(missing.statusCode).toBe(404);
+  });
+
   it('SPA fallback: unknown client routes get index.html', async () => {
     const h = await harness({ dashboardDir: dashDir });
     const res = await api(h).app.inject({ method: 'GET', url: '/history/week' });
@@ -675,9 +702,9 @@ describe('dashboard and fallbacks', () => {
     expect(res.json().error).toBe('not_found');
   });
 
-  it('unknown /api routes are JSON 404 and never serve index.html', async () => {
+  it.each(['/api', '/api/nope'])('unknown route %s is a JSON 404 and never serves index.html', async (url) => {
     const h = await harness({ dashboardDir: dashDir });
-    const res = await api(h).app.inject({ method: 'GET', url: '/api/nope' });
+    const res = await api(h).app.inject({ method: 'GET', url });
     expect(res.statusCode).toBe(404);
     expect(res.json()).toMatchObject({ error: 'not_found' });
   });

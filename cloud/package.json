@@ -1,0 +1,16 @@
+{
+  "name": "sprout-cloud",
+  "private": true,
+  "type": "module",
+  "engines": { "node": ">=22.13" },
+  "scripts": {
+    "setup": "node setup.js",
+    "start": "node --env-file-if-exists=.env server.js",
+    "test:sync": "node --test test/sync.integration.js",
+    "test": "node --test test/*.test.js"
+  },
+  "dependencies": {
+    "fastify": "^5.12.8",
+    "zod": "^3.25.76"
+  }
+}

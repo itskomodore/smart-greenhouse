@@ -1,4 +1,12 @@
-@import url("https://fonts.googleapis.com/css2?family=DM+Mono:wght@400;500&family=DM+Sans:wght@400;500;600;700&family=Playfair+Display:ital,wght@0,400;0,500;1,400&display=swap");
+@import "@fontsource/dm-mono/latin-400.css";
+@import "@fontsource/dm-mono/latin-500.css";
+@import "@fontsource/dm-sans/latin-400.css";
+@import "@fontsource/dm-sans/latin-500.css";
+@import "@fontsource/dm-sans/latin-600.css";
+@import "@fontsource/dm-sans/latin-700.css";
+@import "@fontsource/playfair-display/latin-400.css";
+@import "@fontsource/playfair-display/latin-500.css";
+@import "@fontsource/playfair-display/latin-400-italic.css";
 
 :root {
   font-family: "DM Sans", sans-serif;
@@ -244,7 +252,7 @@ button:focus-visible, a:focus-visible, input:focus-visible { outline: 3px solid 
 
 .auth-page { align-items: center; background: #f2f6eb; display: flex; justify-content: center; min-height: 100vh; padding: 32px; }
 .auth-shell { background: #fffefa; border: 1px solid #e7e9df; border-radius: 20px; box-shadow: 0 18px 55px #30492b12; display: grid; grid-template-columns: .9fr 1.1fr; max-width: 930px; min-height: 580px; overflow: hidden; width: 100%; }
-.auth-visual { background: linear-gradient(180deg, #17351c1a 30%, #17351ce8), url("https://images.unsplash.com/photo-1497250681960-ef046c08a56e?auto=format&fit=crop&w=1200&q=85") center / cover; color: #fffdf6; display: flex; flex-direction: column; justify-content: space-between; padding: 27px; }
+.auth-visual { background: linear-gradient(180deg, #17351c1a 30%, #17351ce8), url("./assets/monstera.jpg") center / cover; color: #fffdf6; display: flex; flex-direction: column; justify-content: space-between; padding: 27px; }
 .auth-visual .brand { color: #fffdf6; }
 .auth-visual > div:last-child { padding-bottom: 20px; }
 .auth-visual .eyebrow { color: #e2e8d8; }
@@ -401,4 +409,57 @@ button:focus-visible, a:focus-visible, input:focus-visible { outline: 3px solid 
   .metric-card { padding-left: 6px; padding-right: 6px; }
   .metric-label { font-size: 6px; }
   .metric-value { font-size: 19px; }
+}
+
+/* Live sensor and controller views */
+.sidebar { overflow-y: auto; }
+.profile-link, .reading-row, .plant-name, .page-intro, .panel, .notice-card { overflow-wrap: anywhere; }
+.page-intro, .panel-heading { gap: 12px; flex-wrap: wrap; }
+.garden-search { margin-bottom: 24px; }
+.report-time { grid-column: 1 / -1; font-size: 11px; color: #62715f; margin-top: 14px; }
+.plant-name small, .notice-card small { font-size: 12px; color: #655f50; }
+.plant-stats small { font-size: 9px; }
+.panel { font-size: 14px; }
+.panel.empty { text-align: center; padding: 42px 22px; }
+.panel.empty h2 { font: 26px var(--serif); }
+.reading-row { width:100%; background:transparent; text-align:left; border:0; border-top:1px solid var(--line); display:flex; align-items:center; gap:10px; padding:14px 0; font-size:13px; }
+.reading-row > div { flex:1; min-width:0; }
+.reading-row > span { text-align:right; }
+.reading-row small { display:block; margin-top:5px; color:#63715c; }
+.reading-row svg { flex-shrink:0; color:var(--green); }
+button.reading-row:hover { background:#edf3e9; }
+.rules { margin-bottom:16px; }
+.rule-editor { border-top:1px solid var(--line); display:grid; gap:12px; max-width:480px; }
+.rule-editor label { display:flex; gap:10px; align-items:center; }
+.rule-editor input[type=number] { margin-left:auto; background:#fbfcf7; border:1px solid var(--line); font:inherit; padding:8px; width:100px; border-radius:7px; }
+.rule-editor .text-button { margin-left:20px; }
+.pump-actions { display:flex; align-items:center; flex-wrap:wrap; gap:10px; }
+.pump-actions button, .pump-actions input, .modal-form select { padding:12px; background:#f8faef; color:#244832; border:1px solid #dfe7d7; border-radius:9px; font:inherit; }
+.pump-actions input { margin-left:8px; width:84px; }
+.pump-actions button:last-child { background:#ffd5b0; border-color:#ffd5b0; color:#663419; font-weight:600; }
+button:disabled { cursor:not-allowed; opacity:.58; transform:none; }
+.modal { max-height:93vh; overflow:auto; }
+.modal-form label, .modal-form input, .modal-form select, .auth-form > label:not(.checkbox-label), .auth-form > label:not(.checkbox-label) input { font-size:14px; }
+.auth-heading p,.primary-button,.text-button,.auth-visual p,.watering-focus p { font-size:13px; }
+.auth-error, .modal-form [role="alert"] { color:#9e3f29; }
+.chart-detailed { margin:20px 8px 40px 32px; }
+.chart-axis,.chart-times,.range-picker button,.metric-label { font-size:11px; }
+.range-picker button { padding:7px 10px; }
+.detail-metrics { grid-template-columns: repeat(4, minmax(0,1fr)); }
+.detail-photo { margin-bottom:20px; }
+.plant-grid { grid-template-columns:repeat(auto-fit, minmax(min(260px,100%),1fr)); }
+.plant-card:only-child { max-width:480px; }
+.plant-card-content { padding:16px; }
+.plant-name strong { font-size:16px; }
+.plant-name { overflow-wrap:anywhere; }
+.plant-image { height:165px; }
+@media(max-width:760px) {
+  .detail-metrics { grid-template-columns: repeat(2, minmax(0,1fr)); }
+  .plant-grid { grid-template-columns:1fr; }
+  .plant-image { height:150px; }
+  .page-intro h1 { font-size:28px; }
+  .page-intro .add-plant { margin-top:0; }
+  .pump-actions label { width:100%; }
+  .pump-actions button { flex:1; font-size:13px; }
+  .bottom-nav-item { font-size:11px; }
 }

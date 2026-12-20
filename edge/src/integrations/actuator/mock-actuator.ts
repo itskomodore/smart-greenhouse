@@ -20,6 +20,7 @@ import { createServer } from 'coap';
 import type { IncomingMessage, OutgoingMessage, Server } from 'coap';
 import pino from 'pino';
 import type { Logger } from 'pino';
+import { loadDotEnv } from '../../config/index.js';
 import { closeCoap, isEntryPoint, listenCoap, udpTypeFor } from '../../infrastructure/coap/transport.js';
 
 export interface MockActuatorOptions {
@@ -283,6 +284,7 @@ export function optionsFromEnv(env: NodeJS.ProcessEnv, log: Logger): Required<Pi
 }
 
 async function main(): Promise<void> {
+  loadDotEnv();
   const log = pino({ level: process.env['LOG_LEVEL'] ?? 'info' });
   let opts: ReturnType<typeof optionsFromEnv>;
   try {

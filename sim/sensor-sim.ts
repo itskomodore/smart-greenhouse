@@ -5,6 +5,9 @@
  */
 import { Agent, request as coapRequest } from 'coap';
 import pino from 'pino';
+import { existsSync, readFileSync } from 'node:fs';
+import { isIPv6 } from 'node:net';
+import { parseEnv } from 'node:util';
 import { pathToFileURL } from 'node:url';
 import { SIM_MODES, mulberry32, createState, nextOutgoing, type Outgoing, type SimMode } from './payloads.js';
 
@@ -30,7 +33,7 @@ export class UsageError extends Error {}
 export const USAGE = `Usage: tsx sensor-sim.ts [options]
 
   --host <host>        edge host (default 127.0.0.1)
-  --port <port>        edge CoAP UDP port (default 5683)
+  --port <port>        edge CoAP UDP port (local COAP_PORT, otherwise 5683)
   --interval <sec>     seconds between messages (default 5, > 0)
   --id <id>            optional node id, ^[A-Za-z0-9_.:-]{1,64}$ (default: none, edge uses source address)
   --mode <mode>        normal | drying | stuck | garbage (default normal)
@@ -48,6 +51,16 @@ function parseNumber(key: string, raw: string, opts: { int: boolean; min: number
     throw new UsageError(`--${key} must be between ${opts.min} and ${opts.max}, got ${raw}`);
   }
   return n;
+}
+
+function defaultPort(host: string): string {
+  if (process.env.COAP_PORT) return process.env.COAP_PORT;
+  // A remote Pi may use a different port from the development machine.
+  if (['127.0.0.1', 'localhost', '::1'].includes(host)) {
+    const env = new URL('../edge/.env', import.meta.url);
+    if (existsSync(env)) return parseEnv(readFileSync(env, 'utf8')).COAP_PORT ?? '5683';
+  }
+  return '5683';
 }
 
 /** Parses argv. Returns 'help' when --help is given. Throws UsageError on bad input. */
@@ -87,7 +100,7 @@ export function parseArgs(argv: readonly string[]): SimConfig | 'help' {
   const rawRate = values.get('rate');
   return {
     host,
-    port: parseNumber('port', values.get('port') ?? '5683', { int: true, min: 1, max: 65535 }),
+    port: parseNumber('port', values.get('port') ?? defaultPort(host), { int: true, min: 1, max: 65535 }),
     intervalS: parseNumber('interval', values.get('interval') ?? '5', { int: false, min: 0.05, max: 3600 }),
     id,
     mode: mode as SimMode,
@@ -160,7 +173,7 @@ async function main(): Promise<number> {
     base: { component: 'sensor-sim', mode: cfg.mode, node: cfg.id ?? null },
   });
 
-  const agent = new Agent({ type: 'udp4' });
+  const agent = new Agent({ type: isIPv6(cfg.host) ? 'udp6' : 'udp4' });
   const state = createState();
   const rng = mulberry32(cfg.seed);
   const perTick = cfg.rate ?? 1;

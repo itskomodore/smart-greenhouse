@@ -4,10 +4,11 @@ For engineers working on the edge service, dashboard or simulator. Read the [roo
 
 ## 1. Setup
 
-Requirements: Node 22.13+ (CI target: current LTS) and pnpm.
+Use Node 22.13+, npm and pnpm.
 
 ```bash
-cd edge && pnpm install
+npm --prefix frontend ci
+cd edge && pnpm install --frozen-lockfile
 cp .env.example .env          # optional local settings
 pnpm dev                      # builds dashboard, then starts CoAP :5683 and HTTP :8080
 ```
@@ -19,9 +20,9 @@ SQLite defaults to `./greenhouse.sqlite` relative to the edge working directory.
 | Typecheck | `cd edge && pnpm typecheck` |
 | All edge tests | `cd edge && pnpm test` |
 | One file or pattern | `pnpm exec vitest run test/scenarios/s3` |
-| Build | `cd edge && pnpm build` packages the server, dashboard, and SQLite migrations under `dist/` |
+| Build | `cd edge && pnpm build` packages the server, both UIs and SQLite migrations under `dist/` |
 | Mock actuator | `cd edge && pnpm mock-actuator` |
-| Dashboard | Served by edge at `http://localhost:8080`; run `cd edge && pnpm build:dashboard` to rebuild assets while edge runs |
+| Dashboard | Open Sprout at `http://localhost:8080/` or classic at `http://localhost:8080/classic/`. Run `cd edge && pnpm build:dashboard` to rebuild both while Edge runs. |
 | Checks | `cd edge && pnpm typecheck && pnpm test` (covers edge and dashboard) |
 | Sensor simulator | `cd sim && pnpm tsx sensor-sim.ts --mode drying --interval 5` |
 
@@ -37,15 +38,21 @@ edge/src/
   modules/settings/           settings and calibration API
   modules/weather/            forecasts, advice, archive and advice API
   integrations/actuator/      CoAP pump adapter and mock actuator
-  integrations/cloud/         no-op gateway and outbox pump
+  integrations/cloud/         optional HTTP gateway and outbox delivery
+cloud/                        independent monitor, ingest API and SQLite database
   infrastructure/             SQLite, HTTP server/SSE, shared CoAP, clock, bus and logging
 edge/test/                    unit/, integration/, scenarios/, contract/, support/, harness/
-edge/dashboard/src/           React dashboard
+frontend/src/                 Sprout frontend at /
+edge/dashboard/src/           classic dashboard at /classic/
 sim/                          sensor simulator
 deploy/                       systemd units and installer
 ```
 
-Backend tests live under `edge/test/`: `unit/`, `integration/`, `scenarios/`, and shared `support/`. Dashboard tests remain with the dashboard. The production build includes only `src/`.
+Backend tests live under `edge/test/`. Classic dashboard tests remain with the dashboard.
+
+Sprout uses `frontend/package-lock.json`. Run `npm --prefix frontend ci` after changing that lockfile. For live editing run `npm --prefix frontend run dev` alongside Edge. Vite proxies `/api` to the local service. The Edge build always uses same-origin `/api` even if `VITE_API_URL` is set for standalone development.
+
+`pnpm build:dashboard` from `edge/` builds Sprout first into `dist/dashboard/` and then classic into `dist/dashboard/classic/`. The first build empties the output directory. Keep this order and use the combined command for rebuilds. Use `pnpm build` followed by `pnpm start` to test the complete deployment locally.
 
 ## 3. Data flow
 

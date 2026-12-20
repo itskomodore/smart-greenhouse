@@ -38,10 +38,19 @@ export function sqliteTransaction<T>(db: DatabaseSyncType, callback: () => T): T
   }
 }
 
-export function migrateSqlite(db: DatabaseSyncType): string[] {
+function migrationDirectory(): string {
   const local = join(dirname(fileURLToPath(import.meta.url)), 'sqlite-migrations');
   const source = fileURLToPath(new URL('../../../src/infrastructure/database/sqlite-migrations', import.meta.url));
-  const dir = existsSync(local) ? local : source;
+  return existsSync(local) ? local : source;
+}
+
+/** The PostgreSQL importer copies old tables after creating the current schema. */
+export function restoreLegacyHistory(db: DatabaseSyncType): void {
+  db.exec(readFileSync(join(migrationDirectory(), '005_legacy_history.sql'), 'utf8'));
+}
+
+export function migrateSqlite(db: DatabaseSyncType): string[] {
+  const dir = migrationDirectory();
   db.exec("CREATE TABLE IF NOT EXISTS schema_migrations (name TEXT PRIMARY KEY, applied_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now')))");
   const applied: string[] = [];
   for (const name of readdirSync(dir).filter((n) => n.endsWith('.sql')).sort()) {

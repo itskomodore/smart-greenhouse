@@ -24,7 +24,7 @@ export function Calibration({ canWrite }: Props) {
   const [result, setResult] = useState<{ kind: 'ok' | 'error'; text: string } | null>(null);
 
   const ageS = latest ? ageSeconds(latest, serverNow()) : null;
-  const fresh = ageS !== null && ageS < MAX_CAPTURE_AGE_S;
+  const fresh = latest?.soil_raw != null && ageS !== null && ageS < MAX_CAPTURE_AGE_S;
 
   const capture = async (which: 'dry' | 'wet') => {
     setBusy(which);
@@ -61,10 +61,10 @@ export function Calibration({ canWrite }: Props) {
       <div className="calib-live">
         <div>
           <p className="label">Current raw soil</p>
-          <p className="value big">{latest ? latest.soil_raw : '—'}</p>
+          <p className="value big">{latest?.soil_raw ?? '—'}</p>
           <p className={`meta ${fresh ? '' : 'stale'}`}>
             {ageS === null ? 'No reading yet' : `Updated ${fmtAgo(ageS)}`}
-            {ageS !== null && !fresh && ' · too old to capture'}
+            {ageS !== null && !fresh && (latest?.soil_raw == null ? ' · soil unavailable' : ' · too old to capture')}
           </p>
         </div>
         <div>

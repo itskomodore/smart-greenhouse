@@ -15,6 +15,8 @@
 ### GET /api/latest
 `{ "reading": Reading|null, "age_s": number|null, "nodes": { "<node_id>": "<iso last seen>" } }`
 
+In latest, history and SSE, `Reading` preserves unavailable measurements as JSON nulls. An SHT41 failure leaves `t` and `rh` null. An ADC failure leaves `light_raw`, `soil_raw`, `light_pct` and `soil_pct` null. Averages skip missing measurements. Calibration returns `409 no_recent_reading` when the latest report lacks soil. A reporting node can be online while the controller raises `sensor_stale` for missing soil.
+
 ### GET /api/readings?from=<iso>&to=<iso>&limit=<n>&node_id=
 Default last 24 h, `limit` default 1000, max 5000. Ascending `ts`. Server downsamples (time-bucket avg) when range yields > limit rows. → `{ "readings": Reading[] }`
 
@@ -71,3 +73,9 @@ Captures latest raw soil reading (must be < 60 s old, else `409`) into `soil_dry
 
 ### Static
 `/` serves `DASHBOARD_DIR` (SPA fallback to `index.html`). Hashed assets cached; `index.html` no-cache.
+
+## Garden and command status
+
+- Signed-in viewers can read `GET /api/garden`. The response has `plants` (id, name, species, location and nullable device_uid) and `devices` (uid, last_seen and latest reading or null).
+- An admin may use `POST /api/garden` or `PUT /api/garden/:id` with all four editable fields. A device can belong to one plant. Unknown devices return 400 and conflicting assignments return 409. `DELETE /api/garden/:id` removes only that plant. All three operations check the request origin.
+- `GET /api/commands/:id` returns the persisted command to signed-in viewers. Wait for a terminal state and use the current pump status for the actual device state.

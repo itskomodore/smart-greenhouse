@@ -21,7 +21,10 @@ describe('SqliteRepo (integration)', () => {
 
   beforeAll(() => {
     db = openSqlite(':memory:');
-    expect(migrateSqlite(db)).toEqual(['001_init.sql', '002_plant_profile.sql']);
+    expect(migrateSqlite(db)).toEqual([
+      '001_init.sql', '002_normalized_device_model.sql', '002_plant_profile.sql', '003_partial_readings.sql',
+      '004_garden.sql', '005_legacy_history.sql',
+    ]);
     repo = new SqliteRepo(db, { settingsDefaults: { ...SETTINGS_DEFAULTS, soil_dry_raw: 3100 } });
   });
 

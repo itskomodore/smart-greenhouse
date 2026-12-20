@@ -1,66 +1,22 @@
 | Supported Targets | ESP32-C6 | ESP32-H2 |
 | ----------------- | -------- | -------- |
 
-# OpenThread Sleepy Device Example
+# Greenhouse Thread sensor
 
-This README originates from the Espressif example. The current firmware has been adapted to read sensors and send a CoAP report before sleeping; the example logs and timing below are historical and may differ from the implementation.
+The ESP32 reads the SHT41 and two ADC channels at boot. Once attached as a Thread child, it sends one confirmable CoAP POST to `/sensor` and waits for the edge response. It then sleeps for 300 seconds by default. Boot, Thread attachment and transmission add to the interval between reports.
 
-The example demonstrates the Thread Sleepy End Device (SED), the device will enter [Deep Sleep mode](https://docs.espressif.com/projects/esp-idf/en/latest/esp32c6/api-reference/system/sleep_modes.html#sleep-modes) during idle state.
+## Connect to the Pi
 
-This example is designed to address a specific deep sleep application scenario. First, it connects to the Thread network, and after 5 seconds when the state changes to CHILD, it enters deep sleep mode. There are two ways to wake up in this example: one is by using a 20-second periodic RTC timer, and the other is through GPIO input. Deep sleep is part of the upper-layer logic, and it's the user's responsibility to manage it in their own applications. If you need more wake-up methods, you can refer to the ESP-IDF deep sleep example. Additionally, Espressif provides a stub for handling wake-ups, which allows for a quick check, and the user can decide whether to wake up or continue deep sleep in this stub, as explained in the ESP-IDF deep sleep stub example.
+1. Run `sudo ot-ctl ipaddr mleid` on the Pi running the Thread border router and edge. Copy the IPv6 address only. The Pi installer also prints the address and port if OTBR is available.
+2. From this directory in an ESP-IDF shell, select the board with `idf.py set-target esp32c6` on first setup, then run `idf.py menuconfig`.
+3. Under **Component config > OpenThread > Thread Operation Dataset**, use the same dataset as the Pi. Keep the network key private.
+4. Under **Sensor report**, set `REPORT_DEST_ADDR` to the Pi mesh-local EID, `REPORT_DEST_PORT` to the Pi edge UDP port (default 5683), and optionally change `REPORT_SLEEP_SECONDS`. Clear any old placeholder address. A blank address skips sending. An address outside the active mesh-local /64 or equal to this node is rejected.
+5. Run `idf.py build` and `idf.py -p <PORT> flash monitor`. Check the actual GPIO and ADC mapping for the selected board. The current probes are wired for the ESP32-C6.
 
-Note: Implementing a standard Thread Sleepy Device is recommended using the ESP-IDF light sleep example. Deep sleep triggers a reboot, and the device needs to undergo a re-attach process to rejoin the network. This means additional packet interactions are necessary after each wake-up from deep sleep. It can be advantageous in reducing power consumption, especially when the device remains in a sleep state for extended periods, such as more than 30 minutes.
-## How to use example
+## Verify a report
 
-### Hardware Required
+- Look for `Edge accepted sensor report (2.01)` after transmission. The firmware logs the returned code on rejection and sleeps after a timeout. A send log alone only confirms that OpenThread queued the request.
+- Check that the dashboard shows a fresh reading. If the SHT41 fails, air readings are unavailable. If the ADC fails, light and soil are unavailable and new watering starts are blocked. The node skips reports with both groups missing.
+- Soil is sent as measured. Light is inverted so a brighter reading produces a larger count. Keep automatic irrigation disabled while capturing dry and wet calibration points, especially after switching from firmware with inverted soil counts. Use fresh samples within 60 seconds of receipt. GPIO wake or a shorter sleep interval can help during calibration.
 
-* Prepare two 802.15.4 SoC development boards, one for an OpenThread Leader and the other one for an OpenThread Sleepy End Device (SED).
-* Connect the board using a USB cable for power supply and programming.
-
-## Configure the Openthread Dataset
-
-* Run the ESP-IDF ot_cli example on another 802.15.4 SoC device to create openthread dataset configuration and start an openthread network as the Leader.
-* Configure the Openthread dataset using `idf.py menuconfig` in `Component config ---> Openthread ---> Thread Operation Dataset`, ensuring that the openthread sleepy device's dataset matches the dataset of the Leader device.
-
-### Build and Flash
-
-Build the project and flash it to the board. Use the following command: `idf.py -p <PORT> erase-flash flash monitor`.
-
-### Example Output
-
-As the example runs, you will see the log output indicating the initialization and operation of OpenThread, including the device joining the OpenThread network as a Sleepy End Device (SED).
-
-```
-I(281) OPENTHREAD:[I] Settings------: Read NetworkInfo {rloc:0x4001, extaddr:623954c9725869e6, role:child, mode:0x04, version:4, keyseq:0x0, ...
-I(291) OPENTHREAD:[I] Settings------: ... pid:0x3b33d767, mlecntr:0x3ba17, maccntr:0x3baa8, mliid:868f19ce8c3f6207}
-I(301) OPENTHREAD:[I] Settings------: Read ParentInfo {extaddr:3afe8db4802dc1aa, version:4}
-I (311) ot_esp_power_save: Wake up from timer. Time spent in deep sleep and boot: 20321ms
-I (331) ot_esp_power_save: Enabling timer wakeup, 20s
-I (331) OPENTHREAD: OpenThread attached to netif
-I(341) OPENTHREAD:[N] Mle-----------: Role disabled -> detached
-I (291) main_task: Returned from app_main()
-I (371) OT_STATE: netif up
-I(511) OPENTHREAD:[N] Mle-----------: Role detached -> child
-I (531) ot_esp_power_save: Start one-shot timer for 5s to enter the deep sleep
-I (5531) ot_esp_power_save: Enter deep sleep
-```
-
-When the device enter deep sleep, GPIO9 also can wake up the device, you can push down the BOOT button then you can see the device wakes up:
-
-```
-I(281) OPENTHREAD:[I] Settings------: Read NetworkInfo {rloc:0x4001, extaddr:623954c9725869e6, role:child, mode:0x04, version:4, keyseq:0x0, ...
-I(291) OPENTHREAD:[I] Settings------: ... pid:0x3b33d767, mlecntr:0x3d576, maccntr:0x3d609, mliid:868f19ce8c3f6207}
-I(301) OPENTHREAD:[I] Settings------: Read ParentInfo {extaddr:3afe8db4802dc1aa, version:4}
-I (321) ot_esp_power_save: Wake up from GPIO. Time spent in deep sleep and boot: 8470ms
-I (331) ot_esp_power_save: Enabling timer wakeup, 20s
-I (331) OPENTHREAD: OpenThread attached to netif
-I(341) OPENTHREAD:[N] Mle-----------: Role disabled -> detached
-I (291) main_task: Returned from app_main()
-I (371) OT_STATE: netif up
-I(511) OPENTHREAD:[N] Mle-----------: Role detached -> child
-I (531) ot_esp_power_save: Start one-shot timer for 5s to enter the deep sleep
-I (5531) ot_esp_power_save: Enter deep sleep
-```
-
-During the deep sleep, a typical power consumption is shown below:
-![H2-deep-sleep-power-consumption](image/H2-deep-sleep-power-consumption.png)
+See the [sensor contract](../../contracts/sensor-edge.md) and the [OpenThread CLI reference](https://openthread.io/reference/cli/commands#ipaddr_mleid).

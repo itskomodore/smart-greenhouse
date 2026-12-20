@@ -126,7 +126,7 @@ export type ManualResult =
 
 type PendingWrite =
   | { kind: 'update'; id: number; patch: Partial<IrrigationEvent> }
-  | { kind: 'insert'; row: Omit<IrrigationEvent, 'id'> };
+  | { kind: 'insert'; commandId: string; row: Omit<IrrigationEvent, 'id'> };
 
 /** Local midnight of `now` as ISO UTC (daily budget window). */
 export function localDayStart(now: number): string {
@@ -172,6 +172,7 @@ export class Controller {
   private offPending = false;
   private dbHealthy = true;
   private latest: SoilPoint | null = null;
+  private soilUnavailable = false;
   private rejected: SoilPoint[] = [];
   private soilNotice = false;
   private noticeUntil = 0;
@@ -239,7 +240,7 @@ export class Controller {
     return this.manual?.command ?? null;
   }
   get latestAccepted(): SoilPoint | null {
-    return this.latest;
+    return this.soilUnavailable ? null : this.latest;
   }
   get dailyRuntimeSeconds(): number {
     return Math.floor(this.effectiveDailyMs(this.clock.now()) / 1000);
@@ -475,7 +476,7 @@ export class Controller {
     const state: RulesState = {
       now,
       settings: this.requireSettings(),
-      latest: this.latest ? { soil_pct: this.latest.soil_pct, ts: this.latest.ts } : null,
+      latest: this.latestAccepted ? { ...this.latestAccepted } : null,
       pump: this.pump,
       runStartedAt: this.pump === 'on' && this.run ? (this.run.ackedAt ?? this.run.startSentAt) : null,
       lastRunEndedAt: this.lastRunEndedAt,
@@ -646,7 +647,7 @@ export class Controller {
       }
       // Pump state is set before the row insert is awaited (ack and state are not delayed by the DB).
       this.setPump('on', cmd);
-      r.opening = this.insertRow(
+      r.opening = this.insertRow(r.commandId,
         { ts_start: iso(now), ts_end: null, trigger: r.trigger, reason: r.reason, result: 'running' },
         false, // a failed 'running' insert is not retried: closeRun writes the complete row instead
       );
@@ -690,7 +691,7 @@ export class Controller {
     if (r.eventId !== null) {
       await this.updateRow(r.eventId, { ts_end: endIso, result: 'stopped' });
     } else {
-      r.eventId = await this.insertRow({
+      r.eventId = await this.insertRow(r.commandId, {
         ts_start: iso(r.startSentAt),
         ts_end: endIso,
         trigger: r.trigger,
@@ -757,6 +758,12 @@ export class Controller {
   // ───── readings & jump filter ─────
 
   private async onReading(r: Reading): Promise<void> {
+    if (r.soil_pct === null) {
+      // Block starts immediately, keeping the last good point for the jump filter.
+      this.soilUnavailable = true;
+      this.rejected = [];
+      return;
+    }
     const ts = Date.parse(r.ts);
     if (!Number.isFinite(ts)) {
       this.log.warn({ ts: r.ts }, 'reading with invalid timestamp ignored');
@@ -766,6 +773,7 @@ export class Controller {
     const settings = this.requireSettings();
     const verdict = this.assess(this.latest, next, settings);
     if (verdict.accept) {
+      this.soilUnavailable = false;
       this.latest = next;
       this.rainAdvisor?.acceptReading(next, r.node_id, settings.soil_dry_raw, settings.soil_wet_raw);
       this.rejected = [];
@@ -796,6 +804,7 @@ export class Controller {
     const span = newest.ts - oldest.ts;
     if (spread > settings.max_soil_jump_pct / 4 || span < JUMP_MIN_SPAN_MS) return;
 
+    this.soilUnavailable = false;
     this.latest = newest;
     this.rainAdvisor?.acceptReading(newest, r.node_id, settings.soil_dry_raw, settings.soil_wet_raw, true);
     this.rejected = [];
@@ -858,18 +867,18 @@ export class Controller {
   }
 
   /** Insert an irrigation event. Returns the id, or null (queued for retry when `retry` is set). */
-  private async insertRow(row: Omit<IrrigationEvent, 'id'>, retry = true): Promise<number | null> {
+  private async insertRow(commandId: string, row: Omit<IrrigationEvent, 'id'>, retry = true): Promise<number | null> {
     if (this.repoDown()) {
-      if (retry) this.queueWrite({ kind: 'insert', row });
+      if (retry) this.queueWrite({ kind: 'insert', commandId, row });
       return null;
     }
     try {
-      const id = await bounded(this.repo.insertEvent(row), this.dbTimeoutMs, 'insertEvent');
+      const id = await bounded(this.repo.insertEvent(row, commandId), this.dbTimeoutMs, 'insertEvent');
       this.bus.emit('event', { ...row, id });
       return id;
     } catch (err) {
       this.log.error({ err: errMessage(err) }, 'irrigation event insert failed');
-      if (retry) this.queueWrite({ kind: 'insert', row });
+      if (retry) this.queueWrite({ kind: 'insert', commandId, row });
       return null;
     }
   }
@@ -905,7 +914,7 @@ export class Controller {
         if (op.kind === 'update') {
           await bounded(this.repo.updateEvent(op.id, op.patch), this.dbTimeoutMs, 'updateEvent');
         } else {
-          const id = await bounded(this.repo.insertEvent(op.row), this.dbTimeoutMs, 'insertEvent');
+          const id = await bounded(this.repo.insertEvent(op.row, op.commandId), this.dbTimeoutMs, 'insertEvent');
           this.bus.emit('event', { ...op.row, id });
         }
       } catch (err) {
@@ -964,7 +973,7 @@ export class Controller {
       });
     } else if (r.ackedAt !== null) {
       // Acknowledged, but the insert at ack time failed: record the real run, not an unacked start.
-      r.eventId = await this.insertRow({
+      r.eventId = await this.insertRow(r.commandId, {
         ts_start: iso(r.ackedAt),
         ts_end: iso(endMs),
         trigger: r.trigger,
@@ -974,7 +983,7 @@ export class Controller {
     } else {
       // Start never acknowledged, but the pump may have run until its own timer. Recorded as 'failed'
       // with runtime counted up to the stop, so the daily budget stays conservative.
-      r.eventId = await this.insertRow({
+      r.eventId = await this.insertRow(r.commandId, {
         ts_start: iso(r.startSentAt),
         ts_end: iso(endMs),
         trigger: r.trigger,

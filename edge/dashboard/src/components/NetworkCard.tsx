@@ -59,7 +59,7 @@ export function NetworkCard() {
     <section className="card network-card" aria-label="Network addresses">
       <h2>Sensor target</h2>
       <p className="muted">
-        Point the sensor node at one of these on UDP port <strong>{net.coap_port}</strong> (<code>POST /sensor</code>).
+        Use the Pi mesh-local EID from <code>sudo ot-ctl ipaddr mleid</code> and UDP port <strong>{net.coap_port}</strong> (<code>POST /sensor</code>).
       </p>
       {net.error ? (
         <p className="muted">Could not read network interfaces: {net.error}</p>

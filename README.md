@@ -17,37 +17,80 @@ A battery-powered ESP32-C6 sensor node reports over Thread every 5 minutes. An *
 | Path | What |
 |---|---|
 | [edge/](edge/) | Edge service: CoAP ingest, SQLite, rules engine, actuator client, HTTP API |
-| [edge/dashboard/src/](edge/dashboard/src/) | React + Vite + uPlot dashboard, built to static files, no CDN |
+| [frontend/](frontend/) | Sprout, the default Edge frontend at `/` |
+| [cloud/](cloud/) | Optional multi-Edge monitor, API and independent SQLite database |
+| [edge/dashboard/src/](edge/dashboard/src/) | Classic dashboard at `/classic/` for calibration, settings, users and live diagnostics |
 | [sim/](sim/) | Sensor simulator (normal, drying, stuck, garbage) |
 | [deploy/](deploy/) | systemd units, `install.sh` for Raspberry Pi OS, journald config |
 | [contracts/](contracts/) | Shared sensor, actuator, and dashboard wire contracts |
 | [docs/](docs/) | [README](docs/README.md) (full guide and runbook), [API.md](docs/API.md), [ADRs](docs/adr/) |
 | [firmware/](firmware/) | Sensor and [pump actuator](firmware/actuator/README.md) firmware |
 
-The Thread border router (OTBR) and the cloud sync are out of scope for the edge app. The database has an `outbox` table and a stub gateway so a cloud sync can be added later.
+The Thread border router runs separately. Cloud forwarding is opt-in. All pump control stays on the Edge.
 
 ## Quick start (development)
 
-Needs Node 22.13+ and pnpm. SQLite is built into Node.
+Needs Node 22.13+, npm and pnpm. SQLite is built into Node.
 
 ```bash
 # edge/.env
 #   NODE_ENV=development
 #   DB_PATH=./greenhouse.sqlite
 
-cd edge && pnpm install && pnpm dev            # builds dashboard; CoAP :5683, HTTP :8080, migrations run at boot
+npm --prefix frontend ci                      # install once and after frontend lockfile changes
+cd edge && pnpm install && pnpm dev            # builds both UIs, starts CoAP :5683 and HTTP :8080
 cd edge && pnpm mock-actuator                  # fake pump on :5684 (MOCK_NEVER_ACK=1 to test failures)
-cd sim && pnpm install && pnpm tsx sensor-sim.ts --host 127.0.0.1 --port 5683 --mode drying --interval 5
+cd sim && pnpm install && pnpm tsx sensor-sim.ts --mode drying --interval 5
 ```
 
-Open the dashboard at `http://localhost:8080`. While edge is running, use `cd edge && pnpm build:dashboard` to rebuild dashboard assets, then reload the page.
+Open Sprout at `http://localhost:8080/` or the classic dashboard at `http://localhost:8080/classic/`. Both share the same Edge session and API. Use the classic dashboard for calibration, account management and controller settings. While Edge is running, use `cd edge && pnpm build:dashboard` to rebuild both UIs, then reload the page.
+
+When ThingsBoard uses the default ports, set the following in the local `edge/.env`. Open `http://localhost:18080` instead. The simulator, mock actuator and frontend development proxy read these settings. The Pi installer uses its own environment.
+
+```dotenv
+NODE_ENV=development
+HTTP_PORT=18080
+PUBLIC_ORIGIN=http://localhost:18080
+COAP_HOST=127.0.0.1
+COAP_PORT=15683
+ACTUATOR_PORT=15684
+```
+
+For a physical sensor, configure the [ESP32 sensor](firmware/sensor/README.md) with the Pi's Thread address and port. After upgrading from firmware that inverted the soil count, capture fresh dry and wet calibration points with automatic irrigation disabled.
 
 Create the first administrator with `pnpm -C edge exec tsx src/infrastructure/database/manage-users.ts bootstrap`, then sign in. The command uses the same `DB_PATH` as Edge, with shell settings taking precedence over `edge/.env`.
+
+## Local Cloud monitor
+
+Use Node 22.13+ and open two terminals in the repository root. Stop any previous local Edge process first. The monitoring service is independent of ThingsBoard.
+
+```sh
+cd cloud
+npm ci
+npm run setup
+npm start
+```
+
+Open `http://127.0.0.1:19090/` and paste the value of `CLOUD_VIEWER_KEY` from `cloud/.env`. Setup creates private local configuration in `cloud/.env` and `edge/.env.cloud` only if neither exists. Never commit these files. In the second terminal, install and start Edge with forwarding enabled.
+
+```sh
+npm --prefix frontend ci
+cd edge
+corepack pnpm install --frozen-lockfile
+corepack pnpm build
+npm run start:cloud
+```
+
+Use the normal Edge development configuration in `edge/.env` for the HTTP origin, CoAP ports and DB path. The cloud overlay overrides only the forwarding settings. Use `npm start` from `edge/` to run with the normal configuration. The local Cloud file is `cloud/data/cloud.sqlite`. A heartbeat appears on startup and every 15 seconds. Only new measurements, irrigation sessions and alarm transitions created with sync enabled are queued. The Cloud page refreshes every 15 seconds.
+
+For a separate host, set `NODE_ENV=production` for Cloud, keep the HTTP listener on loopback and terminate HTTPS at a reverse proxy. Set a random viewer key and set `CLOUD_EDGE_KEYS` to a JSON object mapping each Edge ID to its own random token. Use at least 32 URL-safe characters for each secret. The viewer can see all configured sites with data. Configure `CLOUD_ENABLED=true`, `CLOUD_URL` (HTTPS origin without a trailing slash), `CLOUD_EDGE_ID` and the matching `CLOUD_TOKEN` in the Pi's `/etc/greenhouse/edge.env`. Restart the services after rotating credentials. Back up the Cloud database independently.
 
 ## Tests
 
 ```bash
 cd edge && pnpm typecheck && pnpm test          # covers edge and dashboard
+cd cloud && npm test                            # run from the repository root in a separate shell
+cd cloud && npm run test:sync                   # after building Edge, from the repository root
 ```
 
 The scenarios in `edge/test/scenarios/` cover: malformed or out-of-range payloads, sensor silent past the stale timeout, actuator that never acknowledges, command expired before delivery, max runtime and daily cap, restart mid-irrigation, duplicate command id, DB outage, implausible soil jumps, and a manual OFF during an in-progress start.
@@ -70,7 +113,7 @@ cd ~/smart-greenhouse && git pull
 sudo ./deploy/install.sh        # no flags needed; keeps the same secrets and settings
 ```
 
-The installer stops the service first (which sends a pump OFF), rebuilds edge and the dashboard, serves dashboard assets from `/opt/greenhouse/edge/dist/dashboard` by default, runs pending migrations, restarts the service and checks `/healthz`. A custom `DASHBOARD_DIR` is respected. The pump is off while the service is down, so avoid upgrading during a watering run.
+The installer installs frontend and Edge dependencies and builds both UIs before stopping the service. It then swaps files, runs pending migrations, restarts Edge and checks `/healthz`. With the default `DASHBOARD_DIR=/opt/greenhouse/edge/dist/dashboard`, it also verifies Sprout at `https://<pi-lan-ip>/` and the classic dashboard at `https://<pi-lan-ip>/classic/`. A custom `DASHBOARD_DIR` is preserved. The pump is off while the service is down, so avoid upgrading during a watering run.
 
 - Back up before an upgrade that adds a migration (see [backup instructions](docs/README.md#54-backup-and-restore)). Migrations only go forward.
 - Edits to `/etc/greenhouse/edge.env` survive upgrades. A new setting you have not added to that file uses its default.
@@ -99,7 +142,8 @@ The installer stops the service first (which sends a pump OFF), rebuilds edge an
 - A sensor without an `id` field is identified by its CoAP source address.
 - Sensor ingest has no CoAP-level authentication; it relies on Thread network security.
 - The daily cap uses the Pi's local day, so set the timezone on purpose.
-- The cloud outbox has no producer yet, and retention purges readings only.
+- Garden plants can be linked to individual sensors. The pump and its automatic rules are shared. There are no independent per-plant valves.
+- Cloud keeps its own history. Monitor disk usage. Edge drops delivered queue entries after one day and unsent measurement copies after 30 days of backlog. Local sensor history follows its own retention setting.
 - Known open controller issues (OFF sent while an ON is still retrying, run timed from ack not send, wall-clock based guard) are tracked in the project notes. Resolve them before wiring a real pump.
 - Not yet run on real hardware: the systemd units, `install.sh`, the real actuator, and the dashboard in a real browser.
 

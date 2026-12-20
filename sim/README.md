@@ -26,7 +26,7 @@ Or directly: `pnpm exec tsx sensor-sim.ts [options]`.
 | Flag | Default | Meaning |
 |---|---|---|
 | `--host <host>` | `127.0.0.1` | Edge host |
-| `--port <port>` | `5683` | Edge CoAP UDP port (`COAP_PORT`) |
+| `--port <port>` | `COAP_PORT` or `5683` | Explicit flag wins, then process environment, then `../edge/.env` for loopback only. |
 | `--interval <sec>` | `5` | Seconds between messages (0.05..3600) |
 | `--id <id>` | none | Optional node id, `^[A-Za-z0-9_.:-]{1,64}$`. Omit to let the edge use the source address |
 | `--mode <mode>` | `normal` | `normal`, `drying`, `stuck`, `garbage` (see below) |

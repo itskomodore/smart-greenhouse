@@ -16,9 +16,12 @@ export interface OutboxPumpDeps {
  */
 export async function pumpOutbox({ repo, gateway, batch = 100, log = createLogger('cloud.outbox') }: OutboxPumpDeps): Promise<number> {
   let total = 0;
-  for (;;) {
+  for (let n = 0; n < 10; n++) {
     const rows: OutboxRow[] = await repo.pendingOutbox(batch);
-    if (rows.length === 0) break;
+    if (rows.length === 0) {
+      if (n === 0) await gateway.push([]); // heartbeat when no telemetry is pending
+      break;
+    }
     const { sentIds } = await gateway.push(rows);
     const batchIds = new Set(rows.map((r) => r.id));
     const ids = [...new Set(sentIds)].filter((id) => batchIds.has(id));
