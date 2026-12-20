@@ -3,13 +3,14 @@ import { sendTelegramAlert } from './telegram.js';
 
 export interface CronResult {
   offlineAlerted: string[];
-  prunedReadings: number;
+  prunedSamples: number;
+  prunedReceipts: number;
 }
 
 interface EdgeWithOwner {
   id: string;
   name: string;
-  last_seen_at: string;
+  last_sync: string;
   disabled: number;
   telegram_enabled: number;
   telegram_bot_token: string;
@@ -20,23 +21,23 @@ interface EdgeWithOwner {
 export async function handleScheduled(env: Env, nowMs = Date.now()): Promise<CronResult> {
   const candidates = await env.DB
     .prepare(
-      `SELECT e.id, e.name, e.last_seen_at,
+      `SELECT e.id, e.name, e.last_sync,
               u.disabled, u.telegram_enabled, u.telegram_bot_token,
               u.telegram_chat_id, u.offline_threshold_min
        FROM edges e
        JOIN users u ON u.id = e.owner_user_id
-       WHERE e.last_seen_at IS NOT NULL AND e.offline_notified = 0`,
+       WHERE e.last_sync IS NOT NULL AND e.offline_notified = 0`,
     )
     .all<EdgeWithOwner>();
 
   const offlineAlerted: string[] = [];
   for (const edge of candidates.results) {
-    const lastSeenMs = Date.parse(edge.last_seen_at);
-    if (!Number.isFinite(lastSeenMs)) continue;
+    const lastSyncMs = Date.parse(edge.last_sync);
+    if (!Number.isFinite(lastSyncMs)) continue;
     const thresholdMin = Number.isFinite(edge.offline_threshold_min) && edge.offline_threshold_min >= 1
       ? edge.offline_threshold_min
       : 5;
-    if (nowMs - lastSeenMs <= thresholdMin * 60_000) continue;
+    if (nowMs - lastSyncMs <= thresholdMin * 60_000) continue;
 
     await env.DB
       .prepare('UPDATE edges SET offline_notified = 1 WHERE id = ?')
@@ -49,10 +50,10 @@ export async function handleScheduled(env: Env, nowMs = Date.now()): Promise<Cro
         { botToken: edge.telegram_bot_token, chatId: edge.telegram_chat_id },
         {
           title: 'Edge Offline',
-          description: `${edge.name} (${edge.id}) has not reported for over ${thresholdMin} minutes.`,
+          description: `${edge.name} (${edge.id}) has not synced for over ${thresholdMin} minutes.`,
           level: 'critical',
           fields: [
-            { name: 'Last seen', value: edge.last_seen_at },
+            { name: 'Last sync', value: edge.last_sync },
           ],
         },
       );
@@ -60,11 +61,26 @@ export async function handleScheduled(env: Env, nowMs = Date.now()): Promise<Cro
   }
 
   const retentionCutoff = new Date(nowMs - READINGS_RETENTION_DAYS * 86_400_000).toISOString();
-  const pruned = await env.DB
+  const prunedSamples = await env.DB
     .prepare(
-      `DELETE FROM readings
-       WHERE (edge_id, outbox_id) IN (
-         SELECT edge_id, outbox_id FROM readings WHERE ts < ? LIMIT 5000
+      `DELETE FROM samples
+       WHERE seq IN (
+         SELECT seq FROM samples
+         WHERE ts < ? AND seq NOT IN (SELECT latest_seq FROM nodes)
+         LIMIT 5000
+       )`,
+    )
+    .bind(retentionCutoff)
+    .run();
+
+  const prunedReceipts = await env.DB
+    .prepare(
+      `DELETE FROM receipts
+       WHERE (edge_id, event_id) IN (
+         SELECT r.edge_id, r.event_id FROM receipts r
+         WHERE r.received_at < ?
+           AND NOT EXISTS (SELECT 1 FROM samples s WHERE s.edge_id = r.edge_id AND s.event_id = r.event_id)
+         LIMIT 5000
        )`,
     )
     .bind(retentionCutoff)
@@ -72,6 +88,7 @@ export async function handleScheduled(env: Env, nowMs = Date.now()): Promise<Cro
 
   return {
     offlineAlerted,
-    prunedReadings: Number(pruned.meta?.changes ?? 0),
+    prunedSamples: Number(prunedSamples.meta?.changes ?? 0),
+    prunedReceipts: Number(prunedReceipts.meta?.changes ?? 0),
   };
 }

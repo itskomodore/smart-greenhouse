@@ -10,56 +10,73 @@ export interface AdminUser extends AuthUser {
   edges_count: number;
 }
 
-export interface EdgeSummary {
-  id: string;
-  name: string;
-  online: boolean;
-  last_seen_at: string | null;
-  pump_state: 'on' | 'off' | 'unknown';
-  db_up: boolean | null;
-  active_alarms_count: number;
-}
-
-export interface Reading {
-  node_id: string;
-  ts: string;
-  t: number;
-  rh: number;
-  light_raw: number;
-  soil_raw: number;
-  soil_pct: number;
-  light_pct: number;
-}
-
-export interface Alarm {
+export interface EdgeAlarm {
   code: string;
-  severity: 'warn' | 'critical';
   message: string;
   since: string;
+  severity: 'warn' | 'critical';
 }
 
-export interface IrrigationEvent {
-  id: number;
+export interface EdgeStatusSnapshot {
+  pump: 'unknown' | 'on' | 'off';
+  db: boolean;
+  auto: boolean;
+  low: number;
+  high: number;
+  stale_s: number;
+  alarms: EdgeAlarm[];
+}
+
+export interface NodeSample {
+  node_id: string;
+  ts: string;
+  t: number | null;
+  rh: number | null;
+  soil_pct: number | null;
+  light_pct: number | null;
+  soil_raw: number | null;
+  light_raw: number | null;
+}
+
+export interface EdgeOverview {
+  id: string;
+  name: string;
+  last_sync: string | null;
+  online: boolean;
+  status: EdgeStatusSnapshot | null;
+  nodes: NodeSample[];
+}
+
+export interface SeriesPoint {
+  ts: string;
+  soil_pct: number | null;
+  t: number | null;
+  rh: number | null;
+  light_pct: number | null;
+}
+
+export interface WateringRow {
+  session_id: number;
   ts_start: string;
   ts_end: string | null;
-  trigger: 'auto' | 'manual';
+  trigger_type: 'auto' | 'manual';
+  result: 'running' | 'completed' | 'failed' | 'stopped' | 'aborted';
   reason: string;
-  result: 'running' | 'completed' | 'stopped' | 'failed' | 'aborted';
 }
 
-export interface PlantProfile {
-  name: string;
-  growth_stage?: string;
-  soil_type?: string;
-  notes?: string;
+export interface AlarmLogRow {
+  code: string;
+  since: string;
+  message: string;
+  severity: 'warn' | 'critical';
+  cleared_at: string | null;
 }
 
-export interface EdgeStatus {
-  edge: Omit<EdgeSummary, 'active_alarms_count'>;
-  latest_reading: Reading | null;
-  active_alarms: Alarm[];
-  settings: Record<string, unknown> | null;
-  plant_profile: PlantProfile | null;
+export interface HistoryResponse {
+  readings: SeriesPoint[];
+  watering: WateringRow[];
+  alerts: AlarmLogRow[];
+  now: number;
 }
 
 export interface AppSettings {
@@ -76,11 +93,12 @@ export interface AppSettingsPatch {
   offline_threshold_min?: number;
 }
 
-export type TimeRange = '24h' | '7d' | '30d';
+export type MetricKey = 'soil_pct' | 't' | 'rh' | 'light_pct';
 
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
   const res = await fetch(path, {
     credentials: 'same-origin',
+    signal: AbortSignal.timeout(10_000),
     ...init,
     headers: {
       ...(init?.body ? { 'Content-Type': 'application/json' } : {}),
@@ -135,7 +153,7 @@ export const cloudApi = {
     }),
   deleteUser: (userId: string) =>
     request<{ ok: boolean }>(`/api/users/${encodeURIComponent(userId)}`, { method: 'DELETE' }),
-  edges: () => request<{ edges: EdgeSummary[] }>('/api/edges'),
+  edges: () => request<{ now: number; edges: EdgeOverview[] }>('/api/edges'),
   provisionEdge: (id: string, name: string) =>
     request<{ edge: { id: string; name: string }; api_key: string }>('/api/edges', {
       method: 'POST',
@@ -143,14 +161,8 @@ export const cloudApi = {
     }),
   deleteEdge: (edgeId: string) =>
     request<{ ok: boolean }>(`/api/edges/${encodeURIComponent(edgeId)}`, { method: 'DELETE' }),
-  status: (edgeId: string) =>
-    request<EdgeStatus>(`/api/edges/${encodeURIComponent(edgeId)}/status`),
-  readings: (edgeId: string, range: TimeRange) =>
-    request<{ range: TimeRange; readings: Reading[] }>(
-      `/api/edges/${encodeURIComponent(edgeId)}/readings?range=${range}`,
-    ),
-  events: (edgeId: string, limit = 50) =>
-    request<{ events: IrrigationEvent[] }>(
-      `/api/edges/${encodeURIComponent(edgeId)}/events?limit=${limit}`,
+  history: (edgeId: string, node: string, hours: number) =>
+    request<HistoryResponse>(
+      `/api/edges/${encodeURIComponent(edgeId)}/history?node=${encodeURIComponent(node)}&hours=${hours}`,
     ),
 };

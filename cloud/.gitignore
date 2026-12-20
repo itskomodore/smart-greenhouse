@@ -1,3 +1,3 @@
-.env
-data/
-*.sqlite*
+.cloudflare/
+.dev.vars
+dist/

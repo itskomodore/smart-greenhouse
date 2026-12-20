@@ -60,16 +60,12 @@ const settingsPatchSchema = z.object({
 });
 
 const provisionEdgeSchema = z.object({
-  id: z.string().trim().regex(/^[a-z0-9][a-z0-9_-]{0,63}$/),
+  id: z.string().trim().regex(/^[A-Za-z0-9_-]{1,64}$/),
   name: z.string().trim().min(1).max(100),
 });
 
-const RANGE_MS: Record<string, number> = {
-  '24h': 24 * 60 * 60_000,
-  '7d': 7 * 24 * 60 * 60_000,
-  '30d': 30 * 24 * 60 * 60_000,
-};
-const MAX_CHART_POINTS = 400;
+const ALLOWED_HOURS = new Set([6, 24, 168, 720]);
+const MAX_SERIES_POINTS = 400;
 
 function json(body: unknown, status = 200, extraHeaders?: HeadersInit): Response {
   const headers = new Headers(extraHeaders);
@@ -99,9 +95,9 @@ function parseJsonOrNull(raw: string | null): unknown {
   }
 }
 
-function isOnline(lastSeenAt: string | null, thresholdMin: number, nowMs: number): boolean {
-  if (!lastSeenAt) return false;
-  const parsed = Date.parse(lastSeenAt);
+function isOnline(lastSync: string | null, thresholdMin: number, nowMs: number): boolean {
+  if (!lastSync) return false;
+  const parsed = Date.parse(lastSync);
   return Number.isFinite(parsed) && nowMs - parsed <= thresholdMin * 60_000;
 }
 
@@ -131,9 +127,11 @@ async function resolveSessionUser(
 }
 
 async function deleteEdgeData(db: D1Database, edgeId: string): Promise<void> {
-  await db.prepare('DELETE FROM readings WHERE edge_id = ?').bind(edgeId).run();
-  await db.prepare('DELETE FROM irrigation_events WHERE edge_id = ?').bind(edgeId).run();
-  await db.prepare('DELETE FROM alarms WHERE edge_id = ?').bind(edgeId).run();
+  await db.prepare('DELETE FROM nodes WHERE edge_id = ?').bind(edgeId).run();
+  await db.prepare('DELETE FROM samples WHERE edge_id = ?').bind(edgeId).run();
+  await db.prepare('DELETE FROM receipts WHERE edge_id = ?').bind(edgeId).run();
+  await db.prepare('DELETE FROM watering WHERE edge_id = ?').bind(edgeId).run();
+  await db.prepare('DELETE FROM alarm_log WHERE edge_id = ?').bind(edgeId).run();
   await db.prepare('DELETE FROM edges WHERE id = ?').bind(edgeId).run();
 }
 
@@ -389,34 +387,45 @@ export async function handleApi(request: Request, env: Env, nowMs = Date.now()):
   // ───── ownership-scoped greenhouses (edges) ─────
 
   if (path === '/api/edges' && method === 'GET') {
-    const rows = await env.DB
+    const edgeRows = await env.DB
       .prepare(
-        `SELECT e.id, e.name, e.last_seen_at, e.pump_state, e.db_up,
-                (SELECT COUNT(*) FROM alarms a WHERE a.edge_id = e.id AND a.active = 1) AS active_alarms_count
-         FROM edges e
-         WHERE e.owner_user_id = ?
-         ORDER BY e.created_at ASC, e.id ASC`,
+        `SELECT id, name, last_sync, status_json
+         FROM edges
+         WHERE owner_user_id = ?
+         ORDER BY created_at ASC, id ASC`,
       )
       .bind(user.id)
       .all<{
         id: string;
         name: string;
-        last_seen_at: string | null;
-        pump_state: string | null;
-        db_up: number | null;
-        active_alarms_count: number;
+        last_sync: string | null;
+        status_json: string | null;
       }>();
-    return json({
-      edges: rows.results.map((r) => ({
-        id: r.id,
-        name: r.name,
-        online: isOnline(r.last_seen_at, user.offline_threshold_min, nowMs),
-        last_seen_at: r.last_seen_at,
-        pump_state: r.pump_state ?? 'unknown',
-        db_up: r.db_up === null ? null : r.db_up === 1,
-        active_alarms_count: Number(r.active_alarms_count ?? 0),
-      })),
-    });
+
+    const edges = await Promise.all(
+      edgeRows.results.map(async (e) => {
+        const nodeRows = await env.DB
+          .prepare(
+            `SELECT s.node_id, s.ts, s.t, s.rh, s.soil_pct, s.light_pct, s.soil_raw, s.light_raw
+             FROM nodes n
+             JOIN samples s ON s.seq = n.latest_seq
+             WHERE n.edge_id = ?
+             ORDER BY n.node_id ASC`,
+          )
+          .bind(e.id)
+          .all();
+        return {
+          id: e.id,
+          name: e.name,
+          last_sync: e.last_sync,
+          online: isOnline(e.last_sync, user.offline_threshold_min, nowMs),
+          status: parseJsonOrNull(e.status_json),
+          nodes: nodeRows.results,
+        };
+      }),
+    );
+
+    return json({ now: nowMs, edges });
   }
 
   if (path === '/api/edges' && method === 'POST') {
@@ -428,7 +437,7 @@ export async function handleApi(request: Request, env: Env, nowMs = Date.now()):
     if (!parsed.success) {
       return json({
         error: 'invalid_request',
-        message: 'Use a lowercase edge_id (a-z, 0-9, -, _) and a non-empty name',
+        message: 'Use an edge_id with letters, digits, - or _ (max 64 chars) and a non-empty name',
       }, 400);
     }
     const existing = await env.DB
@@ -462,107 +471,67 @@ export async function handleApi(request: Request, env: Env, nowMs = Date.now()):
     return json({ ok: true });
   }
 
-  const statusMatch = path.match(/^\/api\/edges\/([^/]+)\/status$/);
-  if (statusMatch && method === 'GET') {
-    const edgeId = decodeURIComponent(statusMatch[1] ?? '');
-    const edge = await env.DB
-      .prepare(
-        `SELECT id, name, last_seen_at, pump_state, db_up, settings_json, plant_profile_json
-         FROM edges WHERE id = ? AND owner_user_id = ?`,
-      )
+  const historyMatch = path.match(/^\/api\/edges\/([^/]+)\/history$/);
+  if (historyMatch && method === 'GET') {
+    const edgeId = decodeURIComponent(historyMatch[1] ?? '');
+    const owned = await env.DB
+      .prepare('SELECT id FROM edges WHERE id = ? AND owner_user_id = ?')
       .bind(edgeId, user.id)
-      .first<{
-        id: string;
-        name: string;
-        last_seen_at: string | null;
-        pump_state: string | null;
-        db_up: number | null;
-        settings_json: string | null;
-        plant_profile_json: string | null;
-      }>();
-    if (!edge) return json({ error: 'not_found', message: 'Edge not found' }, 404);
+      .first<{ id: string }>();
+    if (!owned) return json({ error: 'not_found', message: 'Edge not found' }, 404);
 
-    const [latest, alarms] = await Promise.all([
+    const rawHours = Number.parseInt(url.searchParams.get('hours') ?? '24', 10);
+    const hours = ALLOWED_HOURS.has(rawHours) ? rawHours : 24;
+    const node = url.searchParams.get('node') ?? '';
+    const fromIso = new Date(nowMs - hours * 3_600_000).toISOString();
+    const toIso = new Date(nowMs).toISOString();
+    const bucketS = Math.max(60, hours * 10);
+
+    const [readingsRows, wateringRows, alertsRows] = await Promise.all([
+      node
+        ? env.DB
+            .prepare(
+              `SELECT min(ts) AS ts,
+                      round(avg(soil_pct), 2) AS soil_pct,
+                      round(avg(t), 2) AS t,
+                      round(avg(rh), 2) AS rh,
+                      round(avg(light_pct), 2) AS light_pct
+               FROM samples
+               WHERE edge_id = ? AND node_id = ? AND ts BETWEEN ? AND ?
+               GROUP BY unixepoch(ts) / ?
+               ORDER BY ts ASC`,
+            )
+            .bind(edgeId, node, fromIso, toIso, bucketS)
+            .all()
+        : Promise.resolve({ results: [] }),
       env.DB
         .prepare(
-          `SELECT node_id, ts, t, rh, light_raw, soil_raw, soil_pct, light_pct
-           FROM readings WHERE edge_id = ? ORDER BY ts DESC LIMIT 1`,
+          `SELECT session_id, ts_start, ts_end, trigger_type, result, reason
+           FROM watering
+           WHERE edge_id = ?
+           ORDER BY ts_start DESC
+           LIMIT 50`,
         )
         .bind(edgeId)
-        .first(),
+        .all(),
       env.DB
         .prepare(
-          `SELECT code, severity, message, since FROM alarms
-           WHERE edge_id = ? AND active = 1 ORDER BY since ASC`,
+          `SELECT code, since, message, severity, cleared_at
+           FROM alarm_log
+           WHERE edge_id = ?
+           ORDER BY since DESC
+           LIMIT 50`,
         )
         .bind(edgeId)
         .all(),
     ]);
 
     return json({
-      edge: {
-        id: edge.id,
-        name: edge.name,
-        online: isOnline(edge.last_seen_at, user.offline_threshold_min, nowMs),
-        last_seen_at: edge.last_seen_at,
-        pump_state: edge.pump_state ?? 'unknown',
-        db_up: edge.db_up === null ? null : edge.db_up === 1,
-      },
-      latest_reading: latest ?? null,
-      active_alarms: alarms.results,
-      settings: parseJsonOrNull(edge.settings_json),
-      plant_profile: parseJsonOrNull(edge.plant_profile_json),
+      readings: downsample(readingsRows.results, MAX_SERIES_POINTS),
+      watering: wateringRows.results,
+      alerts: alertsRows.results,
+      now: nowMs,
     });
-  }
-
-  const readingsMatch = path.match(/^\/api\/edges\/([^/]+)\/readings$/);
-  if (readingsMatch && method === 'GET') {
-    const edgeId = decodeURIComponent(readingsMatch[1] ?? '');
-    const owned = await env.DB
-      .prepare('SELECT id FROM edges WHERE id = ? AND owner_user_id = ?')
-      .bind(edgeId, user.id)
-      .first<{ id: string }>();
-    if (!owned) return json({ error: 'not_found', message: 'Edge not found' }, 404);
-
-    const rangeParam = url.searchParams.get('range') ?? '24h';
-    const windowMs = RANGE_MS[rangeParam] ?? RANGE_MS['24h']!;
-    const sinceIso = new Date(nowMs - windowMs).toISOString();
-
-    const rows = await env.DB
-      .prepare(
-        `SELECT node_id, ts, t, rh, light_raw, soil_raw, soil_pct, light_pct
-         FROM readings WHERE edge_id = ? AND ts >= ? ORDER BY ts ASC`,
-      )
-      .bind(edgeId, sinceIso)
-      .all();
-
-    return json({
-      range: rangeParam in RANGE_MS ? rangeParam : '24h',
-      readings: downsample(rows.results, MAX_CHART_POINTS),
-    });
-  }
-
-  const eventsMatch = path.match(/^\/api\/edges\/([^/]+)\/events$/);
-  if (eventsMatch && method === 'GET') {
-    const edgeId = decodeURIComponent(eventsMatch[1] ?? '');
-    const owned = await env.DB
-      .prepare('SELECT id FROM edges WHERE id = ? AND owner_user_id = ?')
-      .bind(edgeId, user.id)
-      .first<{ id: string }>();
-    if (!owned) return json({ error: 'not_found', message: 'Edge not found' }, 404);
-
-    const rawLimit = Number.parseInt(url.searchParams.get('limit') ?? '50', 10);
-    const limit = Number.isFinite(rawLimit) ? Math.min(200, Math.max(1, rawLimit)) : 50;
-
-    const rows = await env.DB
-      .prepare(
-        `SELECT event_id AS id, ts_start, ts_end, trigger, reason, result
-         FROM irrigation_events WHERE edge_id = ? ORDER BY ts_start DESC LIMIT ?`,
-      )
-      .bind(edgeId, limit)
-      .all();
-
-    return json({ events: rows.results });
   }
 
   return json({ error: 'not_found', message: 'Route not found' }, 404);
