@@ -229,7 +229,7 @@ export interface Harness {
 }
 
 export async function buildHarness(
-  over: Partial<Pick<ApiOptions, 'dashboardDir' | 'heartbeatMs' | 'maxStreamClients' | 'pumpDeadlineMs' | 'pumpSettingsMs' | 'dbReadMs' | 'plantStore' | 'gardenStore' | 'geminiApiKey'>> = {},
+  over: Partial<Pick<ApiOptions, 'dashboardDir' | 'heartbeatMs' | 'maxStreamClients' | 'pumpDeadlineMs' | 'pumpSettingsMs' | 'dbReadMs' | 'plantStore' | 'gardenStore' | 'openrouterApiKey'>> = {},
 ): Promise<Harness> {
   const repo = new FakeRepo();
   const controller = new FakeController();

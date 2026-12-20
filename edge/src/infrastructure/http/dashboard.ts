@@ -10,7 +10,6 @@ import { errorBody } from './errors.js';
 export async function registerDashboard(app: FastifyInstance, directory: string, log: Logger): Promise<void> {
   const dashboardDir = resolve(directory);
   const indexPath = join(dashboardDir, 'index.html');
-  const classicIndex = join(dashboardDir, 'classic', 'index.html');
   if (existsSync(dashboardDir)) {
     await app.register(fastifyStatic, {
       root: dashboardDir,
@@ -28,10 +27,8 @@ export async function registerDashboard(app: FastifyInstance, directory: string,
   app.setNotFoundHandler(async (req, reply) => {
     const path = req.url.split('?')[0] ?? '/';
     const isClientRoute = req.method === 'GET' && path !== '/api' && !path.startsWith('/api/') && extname(path) === '';
-    const isClassic = path === '/classic' || path.startsWith('/classic/');
-    const entry = isClassic && existsSync(classicIndex) ? classicIndex : indexPath;
-    if (isClientRoute && existsSync(entry)) {
-      const html = await readFile(entry);
+    if (isClientRoute && existsSync(indexPath)) {
+      const html = await readFile(indexPath);
       return reply.type('text/html; charset=utf-8').header('Cache-Control', 'no-cache').send(html);
     }
     return reply.code(404).send(errorBody('not_found', 'no such route'));
