@@ -84,7 +84,7 @@ export function IrrigationAdvice() {
         <h2>
           <CloudRain size={18} /> Irrigation advice
         </h2>
-        {advice?.mode && <span className="eyebrow">{advice.mode}</span>}
+        {advice?.mode && <span className="edge-badge">{advice.mode}</span>}
       </div>
       {advice ? (
         <>
@@ -216,26 +216,28 @@ export function PlantProfilePanel({ canWrite, onSaved }) {
       ) : (
         <p>No plant profile yet. Current settings remain active.</p>
       )}
-      {error && <p role="alert">{error}</p>}
+      {error && <p className="edge-error" role="alert">{error}</p>}
       {canWrite && (
-        <form className="rule-editor" onSubmit={showOptions}>
-          {[
-            ["name", "Plant name", 100],
-            ["growth_stage", "Growth stage", 100],
-            ["soil_type", "Soil type", 150],
-            ["notes", "Notes", 500],
-          ].map(([key, label, maxLen]) => (
-            <label key={key}>
-              {label}
-              <input
-                required={key === "name"}
-                maxLength={maxLen}
-                value={profile[key]}
-                onChange={(e) => setProfile({ ...profile, [key]: e.target.value })}
-              />
-            </label>
-          ))}
-          <div>
+        <form className="edge-form" onSubmit={showOptions}>
+          <div className="edge-form-grid">
+            {[
+              ["name", "Plant name", 100],
+              ["growth_stage", "Growth stage", 100],
+              ["soil_type", "Soil type", 150],
+              ["notes", "Notes", 500],
+            ].map(([key, label, maxLen]) => (
+              <label className="edge-field" key={key}>
+                {label}
+                <input
+                  required={key === "name"}
+                  maxLength={maxLen}
+                  value={profile[key]}
+                  onChange={(e) => setProfile({ ...profile, [key]: e.target.value })}
+                />
+              </label>
+            ))}
+          </div>
+          <div className="edge-actions">
             <button className="primary-button" type="submit" disabled={busy}>
               Configure watering
             </button>
@@ -243,14 +245,13 @@ export function PlantProfilePanel({ canWrite, onSaved }) {
         </form>
       )}
       {open && options && selected && (
-        <div className="rule-editor" role="dialog" aria-label="Select plant configuration">
-          <h3>Select plant configuration</h3>
-          <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
+        <div className="edge-form nested" role="dialog" aria-label="Select plant configuration">
+          <h3 className="edge-subtitle">Select plant configuration</h3>
+          <div className="pill-tabs" role="group" aria-label="Configuration source">
             {["current", "default", "custom"].map((value) => (
               <button
                 key={value}
                 type="button"
-                className={choice === value ? "primary-button" : "text-button"}
                 aria-pressed={choice === value}
                 onClick={() => setChoice(value)}
               >
@@ -258,34 +259,38 @@ export function PlantProfilePanel({ canWrite, onSaved }) {
               </button>
             ))}
           </div>
-          {PLANT_FIELDS.map(([key, label]) => (
-            <label key={key}>
-              {label}
-              <input
-                type="number"
-                step={key.includes("threshold") ? "any" : 1}
-                value={selected[key]}
-                readOnly={choice !== "custom"}
-                onChange={(e) => {
-                  const value = e.target.valueAsNumber;
-                  setCustom((prev) => (prev ? { ...prev, [key]: value } : prev));
-                }}
-              />
-            </label>
-          ))}
+          <div className="edge-form-grid">
+            {PLANT_FIELDS.map(([key, label]) => (
+              <label className="edge-field" key={key}>
+                {label}
+                <input
+                  type="number"
+                  step={key.includes("threshold") ? "any" : 1}
+                  value={selected[key]}
+                  readOnly={choice !== "custom"}
+                  onChange={(e) => {
+                    const value = e.target.valueAsNumber;
+                    setCustom((prev) => (prev ? { ...prev, [key]: value } : prev));
+                  }}
+                />
+              </label>
+            ))}
+          </div>
           {choice === "custom" && (
             <>
-              <button className="text-button" type="button" disabled={busy} onClick={() => void suggest()}>
-                <Sparkles size={15} /> {busy ? "Thinking…" : "Suggest with AI"}
-              </button>
-              {suggestion && <p>{suggestion}</p>}
+              <div className="edge-actions">
+                <button className="secondary-button" type="button" disabled={busy} onClick={() => void suggest()}>
+                  <Sparkles size={15} /> {busy ? "Thinking…" : "Suggest with AI"}
+                </button>
+              </div>
+              {suggestion && <p className="edge-status">{suggestion}</p>}
             </>
           )}
-          <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
+          <div className="edge-actions">
             <button className="primary-button" type="button" disabled={busy} onClick={() => void save()}>
               Confirm
             </button>
-            <button className="text-button" type="button" disabled={busy} onClick={() => setOpen(false)}>
+            <button className="secondary-button" type="button" disabled={busy} onClick={() => setOpen(false)}>
               Cancel
             </button>
           </div>
@@ -348,7 +353,7 @@ export function SoilCalibration({ latest, settings, status, canWrite, onCalibrat
           </strong>
         </div>
       </div>
-      <div style={{ display: "flex", gap: 10, flexWrap: "wrap", marginTop: 12 }}>
+      <div className="edge-actions spaced">
         <button
           type="button"
           className="primary-button"
@@ -366,8 +371,12 @@ export function SoilCalibration({ latest, settings, status, canWrite, onCalibrat
           {busy === "wet" ? "Capturing…" : "Capture WET"}
         </button>
       </div>
-      {!canWrite && <small>Only admins can capture calibration values while Edge is online.</small>}
-      {result && <p role={result.kind === "ok" ? "status" : "alert"}>{result.text}</p>}
+      {!canWrite && <small className="edge-note">Only admins can capture calibration values while Edge is online.</small>}
+      {result && (
+        <p className={result.kind === "ok" ? "edge-status" : "edge-error"} role={result.kind === "ok" ? "status" : "alert"}>
+          {result.text}
+        </p>
+      )}
     </section>
   );
 }
@@ -385,7 +394,7 @@ function NetworkRow({ addr }) {
         <strong>{KIND_LABEL[addr.kind] ?? addr.kind}</strong>
         <small title={addr.coap_url}>{addr.address}</small>
       </div>
-      <button type="button" className="text-button" onClick={onCopy} aria-label={`Copy ${addr.address}`}>
+      <button type="button" className="secondary-button compact" onClick={onCopy} aria-label={`Copy ${addr.address}`}>
         <Copy size={14} /> {copied === "ok" ? "Copied" : copied === "fail" ? "Select & copy" : "Copy"}
       </button>
     </div>
@@ -414,7 +423,7 @@ export function NetworkCard({ network }) {
       )}
       {network.lan?.length > 0 && (
         <>
-          <h3>LAN</h3>
+          <h3 className="edge-subtitle">LAN</h3>
           {network.lan.map((a) => (
             <NetworkRow key={a.address} addr={a} />
           ))}
@@ -455,8 +464,8 @@ export function ChangePasswordPanel({ onChanged }) {
       <div className="section-title">
         <h2>Change password</h2>
       </div>
-      <form className="rule-editor" onSubmit={submit}>
-        <label>
+      <form className="edge-form" onSubmit={submit}>
+        <label className="edge-field">
           Current password
           <input
             required
@@ -468,7 +477,7 @@ export function ChangePasswordPanel({ onChanged }) {
             onChange={(e) => setCurrent(e.target.value)}
           />
         </label>
-        <label>
+        <label className="edge-field">
           New password
           <input
             required
@@ -480,10 +489,12 @@ export function ChangePasswordPanel({ onChanged }) {
             onChange={(e) => setNext(e.target.value)}
           />
         </label>
-        <button className="primary-button" disabled={busy}>
-          {busy ? "Saving…" : "Change password"}
-        </button>
-        {error && <p role="alert">{error}</p>}
+        <div className="edge-actions">
+          <button className="primary-button" disabled={busy}>
+            {busy ? "Saving…" : "Change password"}
+          </button>
+        </div>
+        {error && <p className="edge-error" role="alert">{error}</p>}
       </form>
     </section>
   );
@@ -564,32 +575,34 @@ export function AccountsPanel({ currentUser, onCurrentUser }) {
           <UserRound size={18} /> Accounts
         </h2>
       </div>
-      {error && <p role="alert">{error}</p>}
-      <form className="rule-editor" onSubmit={create}>
-        <h3>Create user</h3>
-        <label>
-          Username
-          <input
-            type="text"
-            required
-            minLength={3}
-            maxLength={32}
-            autoComplete="off"
-            value={username}
-            onChange={(e) => setUsername(e.target.value)}
-          />
-        </label>
-        <label>
-          Role
-          <select value={role} onChange={(e) => setRole(e.target.value)}>
-            {ROLES.map((value) => (
-              <option key={value} value={value}>
-                {value}
-              </option>
-            ))}
-          </select>
-        </label>
-        <label>
+      {error && <p className="edge-error" role="alert">{error}</p>}
+      <form className="edge-form" onSubmit={create}>
+        <h3 className="edge-subtitle">Create user</h3>
+        <div className="edge-form-grid">
+          <label className="edge-field">
+            Username
+            <input
+              type="text"
+              required
+              minLength={3}
+              maxLength={32}
+              autoComplete="off"
+              value={username}
+              onChange={(e) => setUsername(e.target.value)}
+            />
+          </label>
+          <label className="edge-field">
+            Role
+            <select value={role} onChange={(e) => setRole(e.target.value)}>
+              {ROLES.map((value) => (
+                <option key={value} value={value}>
+                  {value}
+                </option>
+              ))}
+            </select>
+          </label>
+        </div>
+        <label className="edge-field">
           Temporary password
           <input
             required
@@ -601,53 +614,57 @@ export function AccountsPanel({ currentUser, onCurrentUser }) {
             onChange={(e) => setPassword(e.target.value)}
           />
         </label>
-        <button className="primary-button" disabled={busy}>
-          Create user
-        </button>
+        <div className="edge-actions">
+          <button className="primary-button" disabled={busy}>
+            Create user
+          </button>
+        </div>
       </form>
       {users.map((u) => (
-        <div className="reading-row" key={u.id} style={{ flexWrap: "wrap", gap: 10 }}>
+        <div className="reading-row account-row" key={u.id}>
           <div>
             <strong>{u.username}</strong>
             {u.disabled && <small> (disabled)</small>}
           </div>
-          <select
-            aria-label={`Role for ${u.username}`}
-            value={u.role}
-            disabled={busy}
-            onChange={(e) => {
-              const selected = e.target.value;
-              void update(() => api("/users/" + encodeURIComponent(u.id), { method: "PATCH", body: { role: selected } }));
-            }}
-          >
-            {ROLES.map((value) => (
-              <option key={value} value={value}>
-                {value}
-              </option>
-            ))}
-          </select>
-          <button
-            type="button"
-            className="text-button"
-            disabled={busy}
-            onClick={() => void update(() => api("/users/" + encodeURIComponent(u.id), { method: "PATCH", body: { disabled: !u.disabled } }))}
-          >
-            {u.disabled ? "Re-enable" : "Disable"}
-          </button>
-          <button
-            type="button"
-            className="text-button"
-            disabled={busy}
-            onClick={() => {
-              setReset("");
-              setResetId(u.id);
-            }}
-          >
-            Reset password
-          </button>
+          <div className="account-controls">
+            <select
+              aria-label={`Role for ${u.username}`}
+              value={u.role}
+              disabled={busy}
+              onChange={(e) => {
+                const selected = e.target.value;
+                void update(() => api("/users/" + encodeURIComponent(u.id), { method: "PATCH", body: { role: selected } }));
+              }}
+            >
+              {ROLES.map((value) => (
+                <option key={value} value={value}>
+                  {value}
+                </option>
+              ))}
+            </select>
+            <button
+              type="button"
+              className={`secondary-button compact${u.disabled ? "" : " danger-text"}`}
+              disabled={busy}
+              onClick={() => void update(() => api("/users/" + encodeURIComponent(u.id), { method: "PATCH", body: { disabled: !u.disabled } }))}
+            >
+              {u.disabled ? "Re-enable" : "Disable"}
+            </button>
+            <button
+              type="button"
+              className="secondary-button compact"
+              disabled={busy}
+              onClick={() => {
+                setReset("");
+                setResetId(u.id);
+              }}
+            >
+              Reset password
+            </button>
+          </div>
           {resetId === u.id && (
-            <form className="rule-editor" onSubmit={resetPassword} style={{ width: "100%" }}>
-              <label>
+            <form className="edge-form nested" onSubmit={resetPassword}>
+              <label className="edge-field">
                 Temporary password
                 <input
                   required
@@ -659,13 +676,13 @@ export function AccountsPanel({ currentUser, onCurrentUser }) {
                   onChange={(e) => setReset(e.target.value)}
                 />
               </label>
-              <div style={{ display: "flex", gap: 8 }}>
+              <div className="edge-actions">
                 <button className="primary-button" disabled={busy}>
                   Set password
                 </button>
                 <button
                   type="button"
-                  className="text-button"
+                  className="secondary-button"
                   onClick={() => {
                     setReset("");
                     setResetId(null);
