@@ -347,7 +347,7 @@ export async function createApi(opts: ApiOptions): Promise<Api> {
   registerSettingsRoutes({ app, requireViewer, requireAdmin, repo, tracker, bus, dbReadMs, now, log });
   if (opts.plantStore) registerPlantRoutes(app, requireViewer, requireAdmin, {
     store: opts.plantStore, repo, bus, apiKey: opts.openrouterApiKey, model: opts.openrouterModel ?? 'google/gemma-4-26b-a4b-it:free',
-    advice: opts.irrigationAdvice, forecast: opts.weatherForecast, onSettings: opts.onPlantSettings,
+    advice: opts.irrigationAdvice, forecast: opts.weatherForecast, onSettings: opts.onPlantSettings, log,
   });
 
   let closed = false;

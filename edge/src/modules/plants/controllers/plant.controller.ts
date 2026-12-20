@@ -20,7 +20,10 @@ export function createPlantController(deps: PlantServiceDeps) {
     if (!deps.apiKey) return reply.code(503).send(errorBody('ai_unavailable', 'OpenRouter is not configured'));
     if (!limiter.take().ok) return reply.code(429).send(errorBody('rate_limited', 'Too many AI requests'));
     try { return await service.suggest(input.data.profile, input.data.settings_version); }
-    catch { return reply.code(502).send(errorBody('ai_unavailable', 'Could not generate a valid suggestion')); }
+    catch (err) {
+      deps.log?.warn({ err }, 'plant suggestion failed');
+      return reply.code(502).send(errorBody('ai_unavailable', 'Could not generate a valid suggestion'));
+    }
   };
   const change: RouteHandlerMethod = async (req, reply) => {
     const input = plantChangeSchema.safeParse(req.body);

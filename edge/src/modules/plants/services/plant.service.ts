@@ -1,6 +1,7 @@
 import { plantConfigOf, type PlantChange, type PlantProfile } from '../../../contracts/plant.js';
 import { SettingsPatchSchema } from '../../../contracts/settings.validation.js';
 import { SETTINGS_DEFAULTS, type Settings } from '../../../types.js';
+import type { Logger } from '../../../infrastructure/logger.js';
 import type { ApiBus, ApiRepo } from '../../../infrastructure/ports.js';
 import { suggestPlantSettings } from '../../../integrations/openrouter/adapter.js';
 import { validateSettingsUpdate } from '../../settings/services/settings.service.js';
@@ -19,6 +20,7 @@ export interface PlantServiceDeps {
   advice?: () => unknown;
   forecast?: () => unknown;
   onSettings?: (settings: Settings) => void;
+  log?: Logger;
 }
 
 export function createPlantService(deps: PlantServiceDeps) {

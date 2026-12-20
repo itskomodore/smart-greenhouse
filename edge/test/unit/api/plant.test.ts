@@ -55,10 +55,20 @@ describe('plant configuration', () => {
     expect(new Headers(request[1].headers).get('Authorization')).toBe('Bearer test-key');
     const body = JSON.parse(String(request[1].body));
     expect(body.model).toBe('google/gemma-4-26b-a4b-it:free');
+    expect(body.response_format).toBeUndefined();
     expect(body.messages[0].role).toBe('system');
     expect(body.messages[0].content).toContain('soil_pct');
     expect(body.messages[1].role).toBe('user');
     expect(JSON.parse(body.messages[1].content).profile).toEqual(profile);
+    expect(h.store.state()).toEqual(before);
+  });
+  it('parses fenced JSON and strips null fields from suggested_patch', async () => {
+    const h = await setup('test-key'); const before = h.store.state();
+    const content = '```json\n{"suggested_patch":{"low_threshold":25,"high_threshold":null},"reason":"ok","missing_information":[]}\n```';
+    vi.stubGlobal('fetch', vi.fn(async () => new Response(JSON.stringify({ choices: [{ message: { content } }] }), { status: 200 })));
+    const result = await h.api.app.inject({ method: 'POST', url: '/api/plant-profile/config-suggestion', headers: roleHeader('admin'), payload: { profile, settings_version: before.version } });
+    expect(result.statusCode).toBe(200);
+    expect(result.json().suggested_patch).toEqual({ low_threshold: 25 });
     expect(h.store.state()).toEqual(before);
   });
 });
