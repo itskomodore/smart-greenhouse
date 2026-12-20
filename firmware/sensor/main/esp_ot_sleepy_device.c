@@ -27,7 +27,6 @@
 #include "esp_ot_sleepy_device_config.h"
 #include "esp_vfs_eventfd.h"
 #include "nvs_flash.h"
-#include "driver/rtc_io.h"
 #include "driver/gpio.h"
 #include "openthread/coap.h"
 #include "openthread/ip6.h"
@@ -69,9 +68,20 @@ static float s_temp_c, s_rh;
 static esp_err_t s_sht_err = ESP_ERR_INVALID_STATE;
 static int s_light_raw, s_soil_raw;
 static esp_err_t s_adc_err = ESP_ERR_INVALID_STATE;
+static uint32_t s_wakeup_causes;
+static int s_sleep_time_ms;
 
 static void report_sht41(void)
 {
+    if (s_wakeup_causes & BIT(ESP_SLEEP_WAKEUP_UNDEFINED)) {
+        ESP_LOGI(TAG, "Not a deep sleep reset");
+    } else if (s_wakeup_causes & BIT(ESP_SLEEP_WAKEUP_TIMER)) {
+        ESP_LOGI(TAG, "Wake up from timer. Time spent in deep sleep and boot: %dms", s_sleep_time_ms);
+    } else {
+        ESP_LOGI(TAG, "Wake up (causes=0x%lx). Time spent in deep sleep and boot: %dms",
+                 (unsigned long)s_wakeup_causes, s_sleep_time_ms);
+    }
+
     if (s_sht_err == ESP_OK) {
         ESP_LOGI(TAG, "SHT41: %.2f C, %.2f %%RH", s_temp_c, s_rh);
     } else {
@@ -210,58 +220,17 @@ static void status_gpio_on(void)
 
 static void ot_deep_sleep_init(void)
 {
-    // Within this function, we print the reason for the wake-up and configure the method of waking up from deep sleep.
-    // This example provides support for two wake-up sources from deep sleep: RTC timer and GPIO.
-
-    // The device enters deep sleep as soon as it becomes a CHILD (see ot_state_change_callback).
-
-    // Print the wake-up reason:
+    // Record the wake-up reason and elapsed sleep time; logging is deferred to
+    // report_sht41() because USB serial is not up yet this early in boot.
     struct timeval now;
     gettimeofday(&now, NULL);
-    int sleep_time_ms = (now.tv_sec - s_sleep_enter_time.tv_sec) * 1000 + (now.tv_usec - s_sleep_enter_time.tv_usec) / 1000;
+    s_sleep_time_ms = (now.tv_sec - s_sleep_enter_time.tv_sec) * 1000 + (now.tv_usec - s_sleep_enter_time.tv_usec) / 1000;
+    s_wakeup_causes = esp_sleep_get_wakeup_causes();
 
-    uint32_t wake_up_causes = esp_sleep_get_wakeup_causes();
-    if (wake_up_causes & BIT(ESP_SLEEP_WAKEUP_UNDEFINED)) {
-        ESP_LOGI(TAG, "Not a deep sleep reset");
-    } else {
-        if(wake_up_causes & BIT(ESP_SLEEP_WAKEUP_TIMER)) {
-            ESP_LOGI(TAG, "Wake up from timer. Time spent in deep sleep and boot: %dms", sleep_time_ms);
-        }
-        if(wake_up_causes & BIT(ESP_SLEEP_WAKEUP_EXT1)) {
-            ESP_LOGI(TAG, "Wake up from GPIO. Time spent in deep sleep and boot: %dms", sleep_time_ms);
-        }
-    }
-
-    // Set the methods of how to wake up:
-    // 1. RTC timer waking-up
+    // The device enters deep sleep after sending its CoAP report (see coap_response_cb).
+    // Wake up solely via the RTC timer.
     const int wakeup_time_sec = 20;
-    ESP_LOGI(TAG, "Enabling timer wakeup, %ds\n", wakeup_time_sec);
-    ESP_ERROR_CHECK(esp_sleep_enable_timer_wakeup(wakeup_time_sec * 1000000));
-
-    // 2. GPIO waking-up
-#if CONFIG_IDF_TARGET_ESP32C6
-    // For ESP32C6 boards, RTCIO only supports GPIO0~GPIO7
-    // GPIO7 pull down to wake up
-    const int gpio_wakeup_pin = 7;
-#elif CONFIG_IDF_TARGET_ESP32H2
-    // You can wake up by pulling down GPIO9. On ESP32H2 development boards, the BOOT button is connected to GPIO9.
-    // You can use the BOOT button to wake up the boards directly.
-    const int gpio_wakeup_pin = 9;
-#endif
-    const uint64_t gpio_wakeup_pin_mask = 1ULL << gpio_wakeup_pin;
-    // The configuration mode depends on your hardware design.
-    // Since the BOOT button is connected to a pull-up resistor, the wake-up mode is configured as LOW.
-    const uint64_t ext_wakeup_mode = 0;
-    ESP_ERROR_CHECK(esp_sleep_enable_ext1_wakeup_io(gpio_wakeup_pin_mask, ext_wakeup_mode));
-
-    // Also these two GPIO configurations are also depended on the hardware design.
-    // The BOOT button is connected to the pull-up resistor, so enable the pull-up mode and disable the pull-down mode.
-
-    // Notice: if these GPIO configurations do not match the hardware design, the deep sleep module will enable the GPIO hold
-    // feature to hold the GPIO voltage when enter the sleep, which will ensure the board be waked up by GPIO. But it will cause
-    // 3~4 times power consumption increasing during sleep.
-    ESP_ERROR_CHECK(gpio_pullup_en(gpio_wakeup_pin));
-    ESP_ERROR_CHECK(gpio_pulldown_dis(gpio_wakeup_pin));
+    ESP_ERROR_CHECK(esp_sleep_enable_timer_wakeup(wakeup_time_sec * 1000000ULL));
 }
 
 void app_main(void)
