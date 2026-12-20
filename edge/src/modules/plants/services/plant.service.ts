@@ -7,6 +7,7 @@ import { suggestPlantSettings } from '../../../integrations/openrouter/adapter.j
 import { validateSettingsUpdate } from '../../settings/services/settings.service.js';
 import type { PlantRepository } from '../repositories/plant.repository.js';
 import { PLANT_SUGGESTION_PROMPT } from './plant-suggestion.prompt.js';
+import { summarizeTelemetry } from './telemetry-summary.js';
 
 export class PlantConflict extends Error {}
 export class PlantInvalid extends Error {}
@@ -21,6 +22,7 @@ export interface PlantServiceDeps {
   forecast?: () => unknown;
   onSettings?: (settings: Settings) => void;
   log?: Logger;
+  now?: () => number;
 }
 
 export function createPlantService(deps: PlantServiceDeps) {
@@ -37,13 +39,30 @@ export function createPlantService(deps: PlantServiceDeps) {
   }
   async function suggest(profile: PlantProfile, version: string) {
     const state = checkVersion(version);
-    const [reading, events] = await Promise.all([repo.latestReading(), repo.recentEvents(10)]);
+    const nowMs = (deps.now ?? Date.now)();
+    const nowIso = new Date(nowMs).toISOString();
+    const fromIso = new Date(nowMs - 7 * 86_400_000).toISOString();
+    const [reading, events, readings, alarms] = await Promise.all([
+      repo.latestReading(),
+      repo.recentEvents(50),
+      repo.readings({ from: fromIso, to: nowIso, limit: 5000 }),
+      repo.activeAlarms(),
+    ]);
+    const telemetry_summary = summarizeTelemetry(readings, events, nowMs, 7);
+    const active_alarms = alarms.map(({ code, severity, since }) => ({ code, severity, since }));
     const result = await suggestPlantSettings(deps.apiKey!, deps.model, PLANT_SUGGESTION_PROMPT, {
-      profile, settings: plantConfigOf(state.settings), latest_reading: reading, events,
-      weather_advice: deps.advice?.() ?? null, forecast: deps.forecast?.() ?? null, captured_at: new Date().toISOString(),
+      profile,
+      settings: plantConfigOf(state.settings),
+      latest_reading: reading,
+      events: events.slice(0, 10),
+      telemetry_summary,
+      active_alarms,
+      weather_advice: deps.advice?.() ?? null,
+      forecast: deps.forecast?.() ?? null,
+      captured_at: nowIso,
     });
     if (validateSettingsUpdate(state.settings, result.suggested_patch).length) throw new PlantInvalid('invalid suggested settings');
-    return { ...result, settings_version: state.version };
+    return { ...result, telemetry_summary, settings_version: state.version };
   }
   function change(input: PlantChange) {
     const result = store.apply(input.profile, (current) => {

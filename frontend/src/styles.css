@@ -521,6 +521,8 @@ button:disabled { cursor:not-allowed; opacity:.58; transform:none; }
 .pill-tabs button[aria-pressed="true"] { background: var(--surface); color: var(--green); font-weight: 600; box-shadow: 0 1px 3px rgba(41, 61, 45, 0.1); }
 
 .edge-badge { background: #edf2e8; color: var(--green); border-radius: 999px; font-family: var(--mono); font-size: 10px; letter-spacing: .06em; padding: 4px 9px; text-transform: uppercase; }
+.edge-badge.warn { background: #f3e4d7; color: #8c4523; }
+.telemetry-chips { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 4px; }
 .edge-status { color: var(--green); font-size: 13px; margin: 10px 0 0; }
 .edge-error { color: #9e3f29; font-size: 13px; margin: 10px 0 0; }
 .edge-note { color: var(--muted); display: block; font-size: 12px; margin-top: 10px; }

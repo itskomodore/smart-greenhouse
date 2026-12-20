@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { openSqlite, migrateSqlite } from '../../../src/infrastructure/database/sqlite.js';
 import { createPlantRepository } from '../../../src/modules/plants/repositories/plant.repository.js';
-import { buildHarness, roleHeader } from '../../support/api/test-support.js';
+import { buildHarness, roleHeader, T0 } from '../../support/api/test-support.js';
 
 const profile = { name: 'Lettuce', growth_stage: 'seedling', soil_type: 'soil', notes: '' };
 const disposers: (() => Promise<void>)[] = [];
@@ -46,10 +46,32 @@ describe('plant configuration', () => {
   });
   it('sends instructions separately from the garden context and accepts a valid suggestion', async () => {
     const h = await setup('test-key'); const before = h.store.state();
+    const nowMs = T0;
+    h.repo.rows.push(
+      { node_id: 'node-a', ts: new Date(nowMs - 4 * 3_600_000).toISOString(), t: 22, rh: 55, light_raw: 900, soil_raw: 2100, soil_pct: 48, light_pct: 45 },
+      { node_id: 'node-a', ts: new Date(nowMs - 2 * 3_600_000).toISOString(), t: 23, rh: 52, light_raw: 950, soil_raw: 2200, soil_pct: 44, light_pct: 50 },
+      { node_id: 'node-a', ts: new Date(nowMs - 60_000).toISOString(), t: 24, rh: 50, light_raw: 1000, soil_raw: 2300, soil_pct: 40, light_pct: 55 },
+    );
+    h.repo.events.push({
+      ts_start: new Date(nowMs - 5 * 3_600_000).toISOString(),
+      ts_end: new Date(nowMs - 5 * 3_600_000 + 20_000).toISOString(),
+      trigger: 'auto',
+      reason: 'low soil',
+      result: 'completed',
+    });
+    h.repo.alarms.push({
+      code: 'sensor_stale',
+      severity: 'warn',
+      since: new Date(nowMs - 600_000).toISOString(),
+      message: 'no readings',
+    });
     const mockFetch = vi.fn(async () => new Response(JSON.stringify({ choices: [{ message: { content: JSON.stringify({ suggested_patch: {}, reason: 'Cần thêm thông tin', missing_information: ['Lưu lượng bơm'] }) } }] }), { status: 200 }));
     vi.stubGlobal('fetch', mockFetch);
     const result = await h.api.app.inject({ method: 'POST', url: '/api/plant-profile/config-suggestion', headers: roleHeader('admin'), payload: { profile, settings_version: before.version } });
     expect(result.statusCode).toBe(200);
+    const responseJson = result.json();
+    expect(responseJson.telemetry_summary.sample_count).toBe(3);
+    expect(responseJson.telemetry_summary.watering.total_runs).toBe(1);
     const request = mockFetch.mock.calls[0] as unknown as [string, RequestInit];
     expect(request[0]).toBe('https://openrouter.ai/api/v1/chat/completions');
     expect(new Headers(request[1].headers).get('Authorization')).toBe('Bearer test-key');
@@ -58,8 +80,14 @@ describe('plant configuration', () => {
     expect(body.response_format).toBeUndefined();
     expect(body.messages[0].role).toBe('system');
     expect(body.messages[0].content).toContain('soil_pct');
+    expect(body.messages[0].content).toContain('telemetry_summary');
     expect(body.messages[1].role).toBe('user');
-    expect(JSON.parse(body.messages[1].content).profile).toEqual(profile);
+    const context = JSON.parse(body.messages[1].content);
+    expect(context.profile).toEqual(profile);
+    expect(context.telemetry_summary.sample_count).toBe(3);
+    expect(context.telemetry_summary.watering.total_runs).toBe(1);
+    expect(context.active_alarms).toHaveLength(1);
+    expect(context.active_alarms[0].code).toBe('sensor_stale');
     expect(h.store.state()).toEqual(before);
   });
   it('parses fenced JSON and strips null fields from suggested_patch', async () => {

@@ -129,6 +129,7 @@ export function PlantProfilePanel({ canWrite, onSaved }) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [suggestion, setSuggestion] = useState("");
+  const [telemetry, setTelemetry] = useState(null);
 
   useEffect(() => {
     void api("/plant-profile")
@@ -149,6 +150,7 @@ export function PlantProfilePanel({ canWrite, onSaved }) {
       setCustom({ ...data.current });
       setChoice("current");
       setSuggestion("");
+      setTelemetry(null);
       setOpen(true);
     } catch (err) {
       setError(err.message || "Could not load configuration");
@@ -168,6 +170,7 @@ export function PlantProfilePanel({ canWrite, onSaved }) {
         signal: AbortSignal.timeout(50_000),
       });
       setCustom((prev) => (prev ? { ...prev, ...result.suggested_patch } : prev));
+      setTelemetry(result.telemetry_summary ?? null);
       setSuggestion([result.reason, ...(result.missing_information ?? [])].filter(Boolean).join(" · "));
     } catch (err) {
       setError(err.message || "Suggestion failed");
@@ -283,6 +286,25 @@ export function PlantProfilePanel({ canWrite, onSaved }) {
                   <Sparkles size={15} /> {busy ? "Thinking…" : "Suggest with AI"}
                 </button>
               </div>
+              {telemetry && (
+                <div className="telemetry-chips" aria-label="Telemetry used for suggestion">
+                  <span className="edge-badge">
+                    {telemetry.sample_count} readings ({telemetry.span_hours}h)
+                  </span>
+                  {telemetry.soil_dynamics?.dry_down_pct_per_hour != null && (
+                    <span className="edge-badge">Dry-down {telemetry.soil_dynamics.dry_down_pct_per_hour}%/h</span>
+                  )}
+                  {telemetry.soil_dynamics?.rebound_per_10s_avg != null && (
+                    <span className="edge-badge">Rebound +{telemetry.soil_dynamics.rebound_per_10s_avg}% / 10s</span>
+                  )}
+                  <span className="edge-badge">{telemetry.watering?.total_runs ?? 0} runs</span>
+                  {telemetry.soil_dynamics?.runs_without_response > 0 && (
+                    <span className="edge-badge warn">
+                      {telemetry.soil_dynamics.runs_without_response} runs with no soil response
+                    </span>
+                  )}
+                </div>
+              )}
               {suggestion && <p className="edge-status">{suggestion}</p>}
             </>
           )}

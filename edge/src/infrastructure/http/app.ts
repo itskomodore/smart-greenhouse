@@ -2,7 +2,7 @@ import { registerGardenRoutes } from '../../modules/plants/routes/garden.routes.
 import { gardenResponse, type GardenRepository } from '../../modules/plants/repositories/garden.repository.js';
 import Fastify, { type FastifyBaseLogger, type FastifyInstance } from 'fastify';
 import { z } from 'zod';
-import { plantProfileResponseSchema, plantOptionsResponseSchema, plantSuggestionSchema } from '../../contracts/plant.js';
+import { plantProfileResponseSchema, plantOptionsResponseSchema, plantSuggestionResponseSchema } from '../../contracts/plant.js';
 import { registerPlantRoutes } from '../../modules/plants/routes/plant.routes.js';
 import type { PlantRepository } from '../../modules/plants/repositories/plant.repository.js';
 import { adviceSchema, calibrationResponseSchema, errorResponseSchema, eventsResponseSchema, latestSchema, okResponseSchema, pumpResponseSchema, readingsResponseSchema, settingsResponseSchema, statusSchema, userResponseSchema, usersResponseSchema } from '../../contracts/runtime-http.js';
@@ -252,7 +252,7 @@ export async function createApi(opts: ApiOptions): Promise<Api> {
     'GET /api/plant-profile': plantProfileResponseSchema,
     'PUT /api/plant-profile': plantProfileResponseSchema,
     'GET /api/plant-profile/config-options': plantOptionsResponseSchema,
-    'POST /api/plant-profile/config-suggestion': plantSuggestionSchema.extend({ settings_version: z.string().length(64) }),
+    'POST /api/plant-profile/config-suggestion': plantSuggestionResponseSchema,
   };
   app.addHook('preSerialization', async (req, reply, payload) => {
     const schema = reply.statusCode >= 400 && req.url.startsWith('/api/')
@@ -379,7 +379,7 @@ export async function createApi(opts: ApiOptions): Promise<Api> {
   if (opts.gardenStore) registerGardenRoutes(app, requireViewer, requireAdmin, opts.gardenStore);
   if (opts.plantStore) registerPlantRoutes(app, requireViewer, requireAdmin, {
     store: opts.plantStore, repo, bus, apiKey: opts.openrouterApiKey, model: opts.openrouterModel ?? 'google/gemma-4-26b-a4b-it:free',
-    advice: opts.irrigationAdvice, forecast: opts.weatherForecast, onSettings: opts.onPlantSettings, log,
+    advice: opts.irrigationAdvice, forecast: opts.weatherForecast, onSettings: opts.onPlantSettings, log, now,
   });
 
   let closed = false;
