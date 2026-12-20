@@ -2,7 +2,7 @@ import { plantConfigOf, type PlantChange, type PlantProfile } from '../../../con
 import { SettingsPatchSchema } from '../../../contracts/settings.validation.js';
 import { SETTINGS_DEFAULTS, type Settings } from '../../../types.js';
 import type { ApiBus, ApiRepo } from '../../../infrastructure/ports.js';
-import { suggestPlantSettings } from '../../../integrations/gemini/adapter.js';
+import { suggestPlantSettings } from '../../../integrations/openrouter/adapter.js';
 import { validateSettingsUpdate } from '../../settings/services/settings.service.js';
 import type { PlantRepository } from '../repositories/plant.repository.js';
 import { PLANT_SUGGESTION_PROMPT } from './plant-suggestion.prompt.js';

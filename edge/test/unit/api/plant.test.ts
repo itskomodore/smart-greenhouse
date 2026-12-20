@@ -9,7 +9,7 @@ afterEach(async () => { vi.unstubAllGlobals(); while (disposers.length) await di
 async function setup(key?: string) {
   const db = openSqlite(':memory:'); migrateSqlite(db);
   const store = createPlantRepository(db);
-  const h = await buildHarness({ plantStore: store, ...(key ? { geminiApiKey: key } : {}) });
+  const h = await buildHarness({ plantStore: store, ...(key ? { openrouterApiKey: key } : {}) });
   disposers.push(async () => { await h.api.close(); db.close(); });
   return { ...h, store, db };
 }
@@ -38,22 +38,27 @@ describe('plant configuration', () => {
     expect((await api.app.inject({ method: 'PUT', url: '/api/plant-profile', headers, payload: { profile, config_choice: 'default', settings_version: fresh.version } })).statusCode).toBe(200);
     expect(store.state().settings.low_threshold).toBe(30);
   });
-  it('rejects invalid Gemini output and does not change settings', async () => {
+  it('rejects invalid OpenRouter output and does not change settings', async () => {
     const h = await setup('test-key'); const before = h.store.state();
-    vi.stubGlobal('fetch', vi.fn(async () => new Response(JSON.stringify({ candidates: [{ content: { parts: [{ text: JSON.stringify({ suggested_patch: { max_run_s: 9999 }, reason: 'test', missing_information: [] }) }] } }] }), { status: 200 })));
+    vi.stubGlobal('fetch', vi.fn(async () => new Response(JSON.stringify({ choices: [{ message: { content: JSON.stringify({ suggested_patch: { max_run_s: 9999 }, reason: 'test', missing_information: [] }) } }] }), { status: 200 })));
     const result = await h.api.app.inject({ method: 'POST', url: '/api/plant-profile/config-suggestion', headers: roleHeader('admin'), payload: { profile, settings_version: before.version } });
     expect(result.statusCode).toBe(502); expect(h.store.state()).toEqual(before);
   });
   it('sends instructions separately from the garden context and accepts a valid suggestion', async () => {
     const h = await setup('test-key'); const before = h.store.state();
-    const mockFetch = vi.fn(async () => new Response(JSON.stringify({ candidates: [{ content: { parts: [{ text: JSON.stringify({ suggested_patch: {}, reason: 'Cần thêm thông tin', missing_information: ['Lưu lượng bơm'] }) }] } }] }), { status: 200 }));
+    const mockFetch = vi.fn(async () => new Response(JSON.stringify({ choices: [{ message: { content: JSON.stringify({ suggested_patch: {}, reason: 'Cần thêm thông tin', missing_information: ['Lưu lượng bơm'] }) } }] }), { status: 200 }));
     vi.stubGlobal('fetch', mockFetch);
     const result = await h.api.app.inject({ method: 'POST', url: '/api/plant-profile/config-suggestion', headers: roleHeader('admin'), payload: { profile, settings_version: before.version } });
     expect(result.statusCode).toBe(200);
     const request = mockFetch.mock.calls[0] as unknown as [string, RequestInit];
+    expect(request[0]).toBe('https://openrouter.ai/api/v1/chat/completions');
+    expect(new Headers(request[1].headers).get('Authorization')).toBe('Bearer test-key');
     const body = JSON.parse(String(request[1].body));
-    expect(body.systemInstruction.parts[0].text).toContain('soil_pct');
-    expect(JSON.parse(body.contents[0].parts[0].text).profile).toEqual(profile);
+    expect(body.model).toBe('google/gemma-4-26b-a4b-it:free');
+    expect(body.messages[0].role).toBe('system');
+    expect(body.messages[0].content).toContain('soil_pct');
+    expect(body.messages[1].role).toBe('user');
+    expect(JSON.parse(body.messages[1].content).profile).toEqual(profile);
     expect(h.store.state()).toEqual(before);
   });
 });

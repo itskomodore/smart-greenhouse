@@ -17,7 +17,7 @@ export function createPlantController(deps: PlantServiceDeps) {
       if (error instanceof PlantConflict) return reply.code(409).send(errorBody('settings_changed', 'Settings or plant profile changed'));
       throw error;
     }
-    if (!deps.apiKey) return reply.code(503).send(errorBody('ai_unavailable', 'Gemini is not configured'));
+    if (!deps.apiKey) return reply.code(503).send(errorBody('ai_unavailable', 'OpenRouter is not configured'));
     if (!limiter.take().ok) return reply.code(429).send(errorBody('rate_limited', 'Too many AI requests'));
     try { return await service.suggest(input.data.profile, input.data.settings_version); }
     catch { return reply.code(502).send(errorBody('ai_unavailable', 'Could not generate a valid suggestion')); }
