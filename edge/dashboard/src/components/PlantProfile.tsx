@@ -59,7 +59,7 @@ export function PlantProfile({ canWrite }: { canWrite: boolean }) {
     {open && options && selected && <div role="dialog" aria-modal="true" aria-label="Select plant configuration" className="plant-dialog-backdrop"><div className="card plant-dialog"><h3>Select plant configuration</h3>
       <nav className="tabs">{(['current', 'default', 'custom'] as const).map((value) => <button className="tab" type="button" key={value} aria-pressed={choice === value} onClick={() => setChoice(value)}>{value}</button>)}</nav>
       {fields.map(({ key, label }) => <label key={key}>{label}<input type="number" step={key.includes('threshold') ? 'any' : 1} value={selected[key]} readOnly={choice !== 'custom'} onChange={(event) => { const value = event.target.valueAsNumber; setCustom((prev) => prev ? { ...prev, [key]: value } : prev); }} /></label>)}
-      {choice === 'custom' && <><button className="btn" type="button" disabled={busy} onClick={() => void suggest()}>Suggest with Gemini</button>{suggestion && <p>{suggestion}</p>}</>}
+      {choice === 'custom' && <><button className="btn" type="button" disabled={busy} onClick={() => void suggest()}>Suggest with AI</button>{suggestion && <p>{suggestion}</p>}</>}
       {error && <p className="error" role="alert">{error}</p>}
       <div><button className="btn" disabled={busy} onClick={() => void save()}>Confirm</button> <button className="btn ghost" disabled={busy} onClick={() => setOpen(false)}>Cancel</button></div>
     </div></div>}

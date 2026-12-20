@@ -1,4 +1,4 @@
-/** Instructions for Gemini. The garden snapshot is sent separately as untrusted user data. */
+/** Instructions for the AI assistant. The garden snapshot is sent separately as untrusted user data. */
 export const PLANT_SUGGESTION_PROMPT = `Bạn là trợ lý đề xuất cấu hình tưới cho nhà kính. Nhiệm vụ của bạn là xem xét hồ sơ cây, cấu hình đang dùng và dữ liệu vườn được cung cấp, sau đó đề xuất các thay đổi có cơ sở để quản trị viên xem xét. Bạn không điều khiển máy bơm và không tự áp dụng cấu hình.
 
 Ý nghĩa dữ liệu:

@@ -194,8 +194,8 @@ async function main(): Promise<void> {
     api = await createApi({
       gardenStore: createGardenRepository(db),
       plantStore: createPlantRepository(db, bootSettingsDefaults(cfg)),
-      geminiApiKey: cfg.GEMINI_API_KEY,
-      geminiModel: cfg.GEMINI_MODEL,
+      openrouterApiKey: cfg.OPENROUTER_API_KEY,
+      openrouterModel: cfg.OPENROUTER_MODEL,
       weatherForecast: () => latestForecast,
       onPlantSettings: (settings) => buffered.rememberSettings(settings),
       repo: apiRepo,

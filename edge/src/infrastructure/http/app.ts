@@ -42,8 +42,8 @@ import type { IrrigationAdvice } from '../../modules/weather/services/weather-ad
 export interface ApiOptions {
   gardenStore?: GardenRepository;
   plantStore?: PlantRepository;
-  geminiApiKey?: string;
-  geminiModel?: string;
+  openrouterApiKey?: string;
+  openrouterModel?: string;
   weatherForecast?: () => unknown;
   onPlantSettings?: (settings: Settings) => void;
   /** Network addresses shown on the dashboard (Thread/OTBR + LAN). Optional; omitted in tests. */
@@ -362,8 +362,8 @@ export async function createApi(opts: ApiOptions): Promise<Api> {
   registerSettingsRoutes({ app, requireViewer, requireAdmin, repo, tracker, bus, dbReadMs, now, log });
   if (opts.gardenStore) registerGardenRoutes(app, requireViewer, requireAdmin, opts.gardenStore);
   if (opts.plantStore) registerPlantRoutes(app, requireViewer, requireAdmin, {
-    store: opts.plantStore, repo, bus, apiKey: opts.geminiApiKey, model: opts.geminiModel ?? 'gemini-2.5-flash',
-    advice: opts.irrigationAdvice, forecast: opts.weatherForecast, onSettings: opts.onPlantSettings,
+    store: opts.plantStore, repo, bus, apiKey: opts.openrouterApiKey, model: opts.openrouterModel ?? 'google/gemma-4-26b-a4b-it:free',
+    advice: opts.irrigationAdvice, forecast: opts.weatherForecast, onSettings: opts.onPlantSettings, log,
   });
 
   let closed = false;

@@ -248,7 +248,7 @@ export async function buildHarness(
     startedAt: T0 - 60_000,
     ...(over.gardenStore ? { gardenStore: over.gardenStore } : {}),
     ...(over.plantStore ? { plantStore: over.plantStore } : {}),
-    ...(over.geminiApiKey ? { geminiApiKey: over.geminiApiKey } : {}),
+    ...(over.openrouterApiKey ? { openrouterApiKey: over.openrouterApiKey } : {}),
     ...(over.heartbeatMs !== undefined ? { heartbeatMs: over.heartbeatMs } : {}),
     ...(over.maxStreamClients !== undefined ? { maxStreamClients: over.maxStreamClients } : {}),
     ...(over.pumpDeadlineMs !== undefined ? { pumpDeadlineMs: over.pumpDeadlineMs } : {}),
