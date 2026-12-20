@@ -4,7 +4,7 @@ import type { DatabaseSync, SQLInputValue } from 'node:sqlite';
 import { pathToFileURL } from 'node:url';
 import pg, { type Client } from 'pg';
 import { loadDbConfig, loadDotEnv } from '../../config/index.js';
-import { migrateSqlite, openSqlite } from './sqlite.js';
+import { migrateSqlite, openSqlite, restoreLegacyHistory } from './sqlite.js';
 
 const CORE_TABLES = ['readings', 'irrigation_events', 'commands', 'settings', 'alarms', 'outbox'] as const;
 const OPTIONAL_TABLES = ['weather_forecasts', 'weather_decisions', 'auth_users'] as const;
@@ -37,7 +37,9 @@ async function copyTable(client: Client, db: DatabaseSync, table: string, option
     throw new ImportError(`Source does not contain the required ${table} table`);
   }
 
-  const columns = db.prepare(`PRAGMA table_info(${identifier(table)})`).all().map(({ name }) => String(name));
+  const columns = db.prepare(`PRAGMA table_info(${identifier(table)})`).all().map(({ name }) => String(name))
+    // These normalized foreign keys do not exist in the legacy PostgreSQL schema.
+    .filter(name => table !== 'commands' || (name !== 'actuator_id' && name !== 'session_id'));
   const names = columns.map(identifier).join(', ');
   const select = columns.map((column) => {
     const name = identifier(column);
@@ -88,6 +90,7 @@ export async function importPostgres(connectionString: string, targetPath: strin
       counts[table] = await copyTable(client, db, table, true);
     }
 
+    restoreLegacyHistory(db);
     step = 'checking the SQLite database';
     if (db.prepare('PRAGMA quick_check').get()?.quick_check !== 'ok' ||
         db.prepare('PRAGMA foreign_key_check').get() !== undefined) {

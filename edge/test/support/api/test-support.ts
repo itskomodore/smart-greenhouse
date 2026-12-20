@@ -229,7 +229,7 @@ export interface Harness {
 }
 
 export async function buildHarness(
-  over: Partial<Pick<ApiOptions, 'dashboardDir' | 'heartbeatMs' | 'maxStreamClients' | 'pumpDeadlineMs' | 'pumpSettingsMs' | 'dbReadMs' | 'plantStore' | 'geminiApiKey'>> = {},
+  over: Partial<Pick<ApiOptions, 'dashboardDir' | 'heartbeatMs' | 'maxStreamClients' | 'pumpDeadlineMs' | 'pumpSettingsMs' | 'dbReadMs' | 'plantStore' | 'gardenStore' | 'geminiApiKey'>> = {},
 ): Promise<Harness> {
   const repo = new FakeRepo();
   const controller = new FakeController();
@@ -246,6 +246,7 @@ export async function buildHarness(
     log: createLogger('api-test', 'silent'),
     now: () => clock.t,
     startedAt: T0 - 60_000,
+    ...(over.gardenStore ? { gardenStore: over.gardenStore } : {}),
     ...(over.plantStore ? { plantStore: over.plantStore } : {}),
     ...(over.geminiApiKey ? { geminiApiKey: over.geminiApiKey } : {}),
     ...(over.heartbeatMs !== undefined ? { heartbeatMs: over.heartbeatMs } : {}),

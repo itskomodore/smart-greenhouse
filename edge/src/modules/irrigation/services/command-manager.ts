@@ -281,7 +281,7 @@ export class CommandManager {
   }
 
   /** Persist without blocking the caller (safety commands). Errors are logged. */
-  private persistDetached(cmd: Command): void {
+  private persistDetached(cmd: Command, observed?: ActuatorAck['pump']): void {
     if (cmd.type === 'pump_off' && this.detachedQueued >= DETACHED_PERSIST_CAP) {
       this.deps.log.error({ id: cmd.id, queued: this.detachedQueued }, 'detached persist queue full; OFF persistence dropped');
       return;
@@ -289,7 +289,7 @@ export class CommandManager {
     this.detachedQueued++;
     const snapshot = { ...cmd };
     Promise.resolve()
-      .then(() => bounded(this.deps.repo.upsertCommand(snapshot), this.dbTimeoutMs, 'upsertCommand'))
+      .then(() => bounded(this.deps.repo.upsertCommand(snapshot, observed), this.dbTimeoutMs, 'upsertCommand'))
       .catch((err: unknown) => {
         this.deps.log.error({ id: cmd.id, err: errMessage(err) }, 'command persist failed (not blocking)');
       })
@@ -299,13 +299,13 @@ export class CommandManager {
   }
 
   /** Persist: pump_on awaited (bounded); other types detached so the OFF is never delayed. */
-  private async persist(cmd: Command): Promise<void> {
+  private async persist(cmd: Command, observed?: ActuatorAck['pump']): Promise<void> {
     if (cmd.type !== 'pump_on') {
-      this.persistDetached(cmd);
+      this.persistDetached(cmd, observed);
       return;
     }
     try {
-      await bounded(this.deps.repo.upsertCommand({ ...cmd }), this.dbTimeoutMs, 'upsertCommand');
+      await bounded(this.deps.repo.upsertCommand({ ...cmd }, observed), this.dbTimeoutMs, 'upsertCommand');
     } catch (err) {
       this.deps.log.error({ id: cmd.id, err: errMessage(err) }, 'command persist failed');
     }
@@ -356,6 +356,7 @@ export class CommandManager {
       const stateBefore = cmd.state;
       cmd.attempts += 1;
       cmd.state = 'sent';
+      cmd.last_error = null;
       await this.persist(cmd);
 
       // Re-check after the persist await: a cancel or the expiry may have happened meanwhile.
@@ -378,7 +379,10 @@ export class CommandManager {
           { id: cmd.id, type: cmd.type, attempt: cmd.attempts, max: maxAttempts, err: msg },
           'actuator attempt failed',
         );
-        if (cmd.attempts < maxAttempts) await clock.sleep(backoffMs(cmd.attempts));
+        if (cmd.attempts < maxAttempts) {
+          this.persistDetached(cmd);
+          await clock.sleep(backoffMs(cmd.attempts));
+        }
       }
     }
   }
@@ -389,7 +393,7 @@ export class CommandManager {
     cmd.last_error = null;
     this.acks.set(cmd.id, ack);
     this.markTerminal(cmd.id);
-    await this.persist(cmd);
+    await this.persist(cmd, ack.pump);
     await this.deps.alarms.clear('actuator_unreachable');
     if (cmd.type === 'pump_on') await this.deps.alarms.clear('pump_failed');
     else await this.deps.alarms.clearIfStale('pump_failed', PUMP_FAILED_LATCH_MS);

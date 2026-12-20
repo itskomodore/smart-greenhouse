@@ -151,6 +151,7 @@ function Dashboard({ user, onLogout, onChanged, onUserChange, error }: Dashboard
             {lastOk !== null && live.mode !== 'live' ? ` · last ok ${fmtAgo(lastOk)}` : ''}
           </span>
           <span>{user.username} · {user.role}</span>
+          <a className="btn ghost" href="/">Sprout</a>
           <button className="btn ghost" onClick={onLogout}>Sign out</button>
         </div>
         <nav aria-label="Sections" className="tabs">

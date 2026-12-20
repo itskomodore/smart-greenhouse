@@ -184,8 +184,8 @@ export class BufferedRepo implements Repo {
   nodeLastSeen(): Promise<Record<string, string>> {
     return this.inner.nodeLastSeen();
   }
-  upsertCommand(c: Command): Promise<void> {
-    return this.inner.upsertCommand(c);
+  upsertCommand(c: Command, reported?: 'on' | 'off'): Promise<void> {
+    return this.inner.upsertCommand(c, reported);
   }
   getCommand(id: string): Promise<Command | null> {
     return this.inner.getCommand(id);
@@ -193,8 +193,8 @@ export class BufferedRepo implements Repo {
   openCommands(): Promise<Command[]> {
     return this.inner.openCommands();
   }
-  insertEvent(e: Omit<IrrigationEvent, 'id'>): Promise<number> {
-    return this.inner.insertEvent(e);
+  insertEvent(e: Omit<IrrigationEvent, 'id'>, startCommandId?: string): Promise<number> {
+    return this.inner.insertEvent(e, startCommandId);
   }
   updateEvent(id: number, patch: Partial<IrrigationEvent>): Promise<void> {
     return this.inner.updateEvent(id, patch);

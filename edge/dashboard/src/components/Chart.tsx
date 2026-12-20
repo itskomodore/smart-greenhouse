@@ -93,7 +93,7 @@ export function Chart() {
 
   const thr: Thresholds | null = settings ? { low: settings.low_threshold, high: settings.high_threshold } : null;
   const metricDef = METRICS.find((m) => m.key === metric) ?? METRICS[0]!;
-  const hasData = xs.length > 0;
+  const hasData = ys.some(value => value !== null);
 
   useEffect(() => {
     const el = hostRef.current;

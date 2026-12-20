@@ -61,9 +61,8 @@ esp_err_t analog_probe_read(int *light_raw, int *soil_raw)
             err = read_avg(adc, SOIL_CH, soil_raw);
         }
         if (err == ESP_OK) {
-            // Both sensors read low when "more" (brighter / wetter): flip so higher = more.
+            // Edge maps light directly to %, but calibrates soil from the unmodified ADC.
             *light_raw = ADC_MAX - *light_raw;
-            *soil_raw = ADC_MAX - *soil_raw;
         }
         adc_oneshot_del_unit(adc);
     }

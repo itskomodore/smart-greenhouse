@@ -30,7 +30,7 @@ CoAP / HTTP / controller
 - `BufferedRepo` protects sensor ingest during a temporary database outage.
 - `sqlite.ts` opens SQLite and runs migrations.
 - `schema_migrations` records applied migration filenames.
-- `outbox` is reserved for future Edge-to-Cloud delivery.
+- `outbox` stores committed events for optional Edge-to-Cloud delivery.
 
 ## 3. Tables
 
@@ -41,21 +41,25 @@ One normalized measurement received from one sensor node.
 - `node_id`: payload `id`, or the CoAP source address when the payload has no id.
 - `ts`: Edge server receipt time in UTC.
 - `t`, `rh`: temperature and relative humidity.
-- `light_raw`, `soil_raw`: original 12-bit ADC values.
+- `light_raw` is the inverted 12-bit light count. `soil_raw` is the unmodified 12-bit soil count.
 - `light_pct`, `soil_pct`: normalized values used by the dashboard and irrigation rules.
 
-Primary queries are latest reading, time range, and per-node time range. Keep the
-indexes on `(ts)` and `(node_id, ts)`. This is the high-volume table and is currently
-the only table covered by the retention job.
+Migration `003_partial_readings.sql` preserves old rows and IDs. An unavailable SHT41 or ADC group has NULL columns in `readings`. The validated payload in `sensor_messages` retains the nulls and `sensor_readings` contains one row per available metric.
 
-### `irrigation_events`
+Primary queries are latest reading, time range, and per-node time range. Keep the
+indexes on `(ts)` and `(node_id, ts, id)`. Retention deletes both old summaries and old sensor messages, with cascading deletion of their metric rows.
+
+### `garden_plants`
+
+Each plant has a display name, species, location and optional unique reference to `nodes.device_uid`. Removing a plant preserves the device and its measurements. Unassigned sensors appear automatically. The single `plant_profile` used by controller settings remains independent.
+
+### `irrigation_sessions`
 
 One logical pump run. `running` is an open event; `completed`, `stopped`, `failed`
 and `aborted` are terminal results. The partial unique index allows at most one
 running event at a time.
 
-This table is used for daily runtime limits, minimum interval checks, restart recovery
-and dashboard history.
+This table is used for daily runtime limits, minimum interval checks, restart recovery and dashboard history. Migration 005 also copies legacy `irrigation_events`. The importer runs this backfill after copying its snapshot.
 
 ### `commands`
 
@@ -90,8 +94,7 @@ must never be stored or logged.
 
 Durable integration queue. A business change and its outbox row must be written in
 the same SQLite transaction. Rows are marked sent only after the Cloud gateway
-accepts them. Delivery is therefore at-least-once; the future Cloud receiver must
-deduplicate by an Edge event key.
+accepts them. Cloud deduplicates on the pair of Edge ID and event UUID.
 
 ## 4. How to add a new database feature
 
@@ -157,17 +160,11 @@ ORDER BY name;
 
 SELECT * FROM readings ORDER BY ts DESC LIMIT 20;
 
-SELECT * FROM irrigation_events ORDER BY ts_start DESC LIMIT 20;
+SELECT * FROM irrigation_sessions ORDER BY started_at DESC LIMIT 20;
 
 SELECT * FROM outbox WHERE sent_at IS NULL ORDER BY id;
 ```
 
 ## 6. Cloud boundary
 
-There is no implemented Cloud database in the current project. PostgreSQL appears in
-the repository only for the legacy import path. The current Cloud gateway is a no-op,
-so Cloud sync is not active yet.
-
-When Cloud sync is implemented, include an Edge identity and a stable event identity
-in the payload. The Cloud receiver must treat retries as normal and make inserts
-idempotent. Cloud availability must never be required by the pump safety path.
+[Cloud schema](../cloud/schema.sql) stores site snapshots, sample history, the latest sample per node, irrigation sessions, alarm transitions and durable delivery receipts. The viewer session is local to the Cloud process and expires after eight hours or a restart. The Edge continues operating offline. See [local setup](../README.md#local-cloud-monitor) for activation and retention.

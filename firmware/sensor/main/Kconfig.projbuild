@@ -2,6 +2,19 @@ menu "Sensor report"
 
     config REPORT_DEST_ADDR
         string "CoAP destination (Pi mesh-local EID)"
-        default "fd00::1"
+        default ""
+        help
+            Set this to the Pi's IPv6 address from sudo ot-ctl ipaddr mleid.
+            The mesh prefix alone cannot identify the Pi.
+
+    config REPORT_DEST_PORT
+        int "Edge CoAP UDP port"
+        range 1 65535
+        default 5683
+
+    config REPORT_SLEEP_SECONDS
+        int "Deep sleep between reports (seconds)"
+        range 1 86400
+        default 300
 
 endmenu

@@ -15,8 +15,10 @@ describe('firmware wire examples', () => {
     });
   });
 
-  it('records current behavior when firmware sends null on read failure', () => {
-    expect(validatePayload(example('sensor-read-failure.json'))).toMatchObject({ ok: false });
+  it('keeps working probes when the SHT41 fails', () => {
+    expect(validatePayload(example('sensor-read-failure.json'))).toEqual({
+      ok: true, value: { t: null, rh: null, light: 812, soil: 1530 },
+    });
   });
 
   it('accepts a matching actuator acknowledgement', () => {

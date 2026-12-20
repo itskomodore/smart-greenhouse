@@ -31,58 +31,42 @@ function byTs(a: Reading, b: Reading): number {
   return Date.parse(a.ts) - Date.parse(b.ts);
 }
 
-interface Acc {
-  n: number;
-  ts: number;
-  t: number;
-  rh: number;
-  light_raw: number;
-  soil_raw: number;
-  soil_pct: number;
-  light_pct: number;
+type Metric = 't' | 'rh' | 'light_raw' | 'soil_raw' | 'soil_pct' | 'light_pct';
+
+function mean(rows: Reading[], key: Metric, digits = 2): number | null {
+  let sum = 0;
+  let count = 0;
+  for (const row of rows) {
+    const value = row[key];
+    if (value === null) continue;
+    sum += value;
+    count++;
+  }
+  return count ? round(sum / count, digits) : null;
 }
 
-/** `g` is sorted ascending and belongs to a single node. */
+/** Each metric uses its own sample count so a failed sensor leaves a gap. */
 function bucketAverage(g: readonly Reading[], buckets: number): Reading[] {
   const first = Date.parse(g[0]!.ts);
-  const last = Date.parse(g[g.length - 1]!.ts);
-  const span = last - first;
-  const acc: (Acc | undefined)[] = new Array<Acc | undefined>(buckets);
-
-  for (const r of g) {
-    const t = Date.parse(r.ts);
+  const span = Date.parse(g[g.length - 1]!.ts) - first;
+  const groups = new Map<number, Reading[]>();
+  for (const row of g) {
+    const t = Date.parse(row.ts);
     const idx = span === 0 ? 0 : Math.min(buckets - 1, Math.floor(((t - first) / span) * buckets));
-    let a = acc[idx];
-    if (!a) {
-      a = { n: 0, ts: 0, t: 0, rh: 0, light_raw: 0, soil_raw: 0, soil_pct: 0, light_pct: 0 };
-      acc[idx] = a;
-    }
-    a.n += 1;
-    a.ts += t;
-    a.t += r.t;
-    a.rh += r.rh;
-    a.light_raw += r.light_raw;
-    a.soil_raw += r.soil_raw;
-    a.soil_pct += r.soil_pct;
-    a.light_pct += r.light_pct;
+    const group = groups.get(idx);
+    if (group) group.push(row);
+    else groups.set(idx, [row]);
   }
-
-  const node_id = g[0]!.node_id;
-  const out: Reading[] = [];
-  for (const a of acc) {
-    if (!a) continue;
-    out.push({
-      node_id,
-      ts: new Date(a.ts / a.n).toISOString(),
-      t: round(a.t / a.n, 2),
-      rh: round(a.rh / a.n, 2),
-      light_raw: Math.round(a.light_raw / a.n),
-      soil_raw: Math.round(a.soil_raw / a.n),
-      soil_pct: round(a.soil_pct / a.n, 2),
-      light_pct: round(a.light_pct / a.n, 2),
-    });
-  }
-  return out;
+  return Array.from(groups.values(), rows => ({
+    node_id: rows[0]!.node_id,
+    ts: new Date(rows.reduce((sum, row) => sum + Date.parse(row.ts), 0) / rows.length).toISOString(),
+    t: mean(rows, 't'),
+    rh: mean(rows, 'rh'),
+    light_raw: mean(rows, 'light_raw', 0),
+    soil_raw: mean(rows, 'soil_raw', 0),
+    soil_pct: mean(rows, 'soil_pct'),
+    light_pct: mean(rows, 'light_pct'),
+  }));
 }
 
 function round(v: number, digits: number): number {

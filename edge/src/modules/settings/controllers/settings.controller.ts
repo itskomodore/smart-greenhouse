@@ -61,10 +61,10 @@ export function createSettingsRoutesController(deps: SettingsRouteDeps) {
       const dbLatest = await tryWithin(repo.latestReading(), dbReadMs);
       const latest = newestReading(dbLatest.ok ? dbLatest.value : null, tracker.lastReading);
       const readingError = calibrationReadingError(latest, now());
-      if (readingError || latest === null) {
+      if (readingError || latest === null || latest.soil_raw === null) {
         return reply
           .code(409)
-          .send(errorBody('no_recent_reading', readingError ?? 'no sensor reading available to calibrate from'));
+          .send(errorBody('no_recent_reading', readingError ?? 'latest report has no soil measurement'));
       }
 
       const current = await tryWithin(repo.getSettings(), dbReadMs);

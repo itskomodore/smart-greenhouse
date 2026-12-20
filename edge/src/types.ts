@@ -1,3 +1,4 @@
+import type { SensorPayload } from './contracts/coap.js';
 import type { Reading, Settings, CommandType, CommandState, Trigger, Command, PumpState, IrrigationResult, IrrigationEvent, AlarmCode, Alarm, SseEvent } from './contracts/telemetry.js';
 export type { Reading, Settings, CommandType, CommandState, Trigger, Command, PumpState, IrrigationResult, IrrigationEvent, AlarmCode, Alarm, SseEvent } from './contracts/telemetry.js';
 
@@ -8,14 +9,7 @@ export type { Reading, Settings, CommandType, CommandState, Trigger, Command, Pu
 
 // ───────────── Readings ─────────────
 
-/** Validated CoAP payload (what the sensor sends). */
-export interface SensorPayload {
-  id?: string;
-  t: number;     // °C, -40..85
-  rh: number;    // %RH, 0..100
-  light: number; // raw ADC int 0..4095
-  soil: number;  // raw ADC int 0..4095
-}
+export type { SensorPayload } from './contracts/coap.js';
 
 export type ValidationResult =
   | { ok: true; value: SensorPayload }
@@ -94,11 +88,11 @@ export interface Repo {
   getSettings(): Promise<Settings>;
   putSettings(patch: Partial<Settings>): Promise<Settings>;
 
-  upsertCommand(c: Command): Promise<void>;           // idempotent by id
+  upsertCommand(c: Command, reported?: 'on' | 'off'): Promise<void>;           // idempotent by id
   getCommand(id: string): Promise<Command | null>;
   openCommands(): Promise<Command[]>;                  // pending|sent
 
-  insertEvent(e: Omit<IrrigationEvent, 'id'>): Promise<number>;
+  insertEvent(e: Omit<IrrigationEvent, 'id'>, startCommandId?: string): Promise<number>;
   updateEvent(id: number, patch: Partial<IrrigationEvent>): Promise<void>;
   recentEvents(limit: number): Promise<IrrigationEvent[]>;
   openEvent(): Promise<(IrrigationEvent & { id: number }) | null>;
@@ -128,7 +122,7 @@ export interface ReadingIngestMetadata {
 
 export interface OutboxRow { id: number; ts: string; kind: string; payload: unknown; sent_at: string | null }
 
-/** Cloud sync stub (future). No-op implementation ships now. */
+/** Cloud acknowledgement is limited to events committed by the receiver. */
 export interface CloudGateway {
   push(rows: OutboxRow[]): Promise<{ sentIds: number[] }>;
 }

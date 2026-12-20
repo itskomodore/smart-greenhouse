@@ -39,10 +39,10 @@ export function normalize(
   meta: NormalizeMeta,
 ): Omit<Reading, 'id'> {
   const { soil_dry_raw: dry, soil_wet_raw: wet } = settings;
-  if (dry === wet) throw new CalibrationError();
+  if (payload.soil !== null && dry === wet) throw new CalibrationError();
 
-  const soil_pct = clamp(((dry - payload.soil) / (dry - wet)) * 100, 0, 100);
-  const light_pct = clamp((payload.light / ADC_MAX) * 100, 0, 100);
+  const soil_pct = payload.soil === null ? null : clamp(((dry - payload.soil) / (dry - wet)) * 100, 0, 100);
+  const light_pct = payload.light === null ? null : clamp((payload.light / ADC_MAX) * 100, 0, 100);
 
   return {
     node_id: payload.id ?? meta.source,

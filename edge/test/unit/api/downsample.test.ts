@@ -61,4 +61,11 @@ describe('downsample', () => {
   it('handles an empty input', () => {
     expect(downsample([], 1000)).toEqual([]);
   });
+
+  it('averages only present values, preserving missing measurements and real zeros', () => {
+    const air = makeReading({ t: 0, rh: 50, soil_pct: null, soil_raw: null, light_pct: null, light_raw: null });
+    const probes = makeReading({ t: null, rh: null, soil_pct: 40, light_raw: 0, light_pct: 0 });
+    expect(downsample([air, probes], 1)[0]).toMatchObject({ t: 0, rh: 50, soil_pct: 40, light_pct: 0 });
+    expect(downsample([air, air], 1)[0]).toMatchObject({ soil_pct: null, soil_raw: null, light_pct: null });
+  });
 });

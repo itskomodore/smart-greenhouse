@@ -31,6 +31,7 @@ import { createLogger, type Logger } from './infrastructure/logger.js';
 import { RainAdvisor } from './modules/weather/services/weather-advice.service.js';
 import { createArchiveQueue } from './modules/weather/services/archive-queue.js';
 import { startForecastJob, type ForecastSnapshot } from './modules/weather/services/forecast.service.js';
+import { createGardenRepository } from './modules/plants/repositories/garden.repository.js';
 import { createPlantRepository } from './modules/plants/repositories/plant.repository.js';
 
 type Config = ReturnType<typeof loadConfig>;
@@ -38,7 +39,7 @@ type Config = ReturnType<typeof loadConfig>;
 const MIGRATE_RETRY_MS = 10_000;
 const CONTROLLER_START_DEADLINE_MS = 30_000;
 const DB_PROBE_MS = 5_000;
-const OUTBOX_PUMP_MS = 60_000;
+const OUTBOX_PUMP_MS = 15_000;
 const PUMP_OFF_SEND_MS = 1_500;
 const PUMP_OFF_WAIT_MS = 3_000;
 const CLOSE_STEP_MS = 5_000;
@@ -135,7 +136,8 @@ async function main(): Promise<void> {
   // ───── repo stack ─────
   const settingsDefaults = bootSettingsDefaults(cfg);
   const authStore = createAuthStore(db);
-  const buffered = new BufferedRepo(new SqliteRepo(db, { settingsDefaults }), {
+  const local = new SqliteRepo(db, { settingsDefaults, sync: cfg.CLOUD_ENABLED });
+  const buffered = new BufferedRepo(local, {
     maxBuffer: cfg.DB_BUFFER_MAX,
     bus,
     log: createLogger('db.buffered'),
@@ -190,6 +192,7 @@ async function main(): Promise<void> {
 
   try {
     api = await createApi({
+      gardenStore: createGardenRepository(db),
       plantStore: createPlantRepository(db, bootSettingsDefaults(cfg)),
       geminiApiKey: cfg.GEMINI_API_KEY,
       geminiModel: cfg.GEMINI_MODEL,
@@ -272,15 +275,32 @@ async function main(): Promise<void> {
     timers.push(setInterval(purgeWeather, WEATHER_ARCHIVE_PURGE_MS));
   }
 
-  const gateway = createCloudGateway(cfg.CLOUD_ENABLED, createLogger('cloud'));
-  const outboxLog = createLogger('cloud.outbox');
-  timers.push(
-    setInterval(() => {
-      pumpOutbox({ repo: buffered, gateway, log: outboxLog }).catch((err: unknown) =>
-        outboxLog.error({ err: errorMessage(err) }, 'outbox pump failed'),
-      );
-    }, OUTBOX_PUMP_MS),
-  );
+  if (cfg.CLOUD_ENABLED) {
+    const gateway = createCloudGateway(cfg, async () => {
+      const s = await buffered.getSettings();
+      return {
+        pump: controller?.pumpState ?? 'unknown', db: buffered.status().up,
+        alarms: await buffered.activeAlarms(), low: s.low_threshold, high: s.high_threshold,
+        stale_s: s.stale_timeout_s, auto: s.auto_enabled,
+      };
+    });
+    let syncing = false;
+    const sync = async () => {
+      if (syncing || shuttingDown) return;
+      syncing = true;
+      try {
+        const expired = local.pruneCloudQueue();
+        if (expired) log.warn({ count: expired }, 'expired unsynced telemetry after 30 days');
+        await pumpOutbox({ repo: buffered, gateway, log });
+      } catch (err) {
+        log.warn({ err: errorMessage(err) }, 'cloud sync failed, retrying next interval');
+      } finally {
+        syncing = false;
+      }
+    };
+    void sync();
+    timers.push(setInterval(sync, OUTBOX_PUMP_MS));
+  }
   // Probe while the DB is down: recover() flushes the in-memory ring; it is a no-op when healthy.
   timers.push(
     setInterval(() => {

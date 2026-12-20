@@ -8,7 +8,7 @@
 #   2. pnpm via corepack
 #   3. system user `greenhouse`, /etc/greenhouse/edge.env (0600, root)
 #   4. SQLite state directory and DB_PATH default
-#   5. builds edge and its integrated dashboard from this checkout as the invoking user
+#   5. builds edge, Sprout and the classic dashboard as the invoking user
 #   6. stages a runtime tree under /opt/greenhouse (edge/dist, migrations, prod deps)
 #   7. runs migrations, installs systemd units + journald drop-in, enables and starts the service
 #
@@ -173,7 +173,8 @@ else
   [[ "$(current_node_major)" == "$NODE_MAJOR" ]] || die "node major is $(current_node_major), expected $NODE_MAJOR"
 fi
 node -e 'const [major, minor] = process.versions.node.split(".").map(Number); if (major < 22 || (major === 22 && minor < 13)) process.exit(1)' || die "Node.js 22.13 or newer is required"
-log "node $(node -v), npm $(npm -v 2>/dev/null || echo n/a)"
+command -v npm >/dev/null 2>&1 || die "npm is required to build the Sprout frontend"
+log "node $(node -v), npm $(npm -v)"
 
 log "pnpm via corepack"
 corepack enable pnpm
@@ -252,11 +253,18 @@ install -d -m 0750 -o "$APP_USER" -g "$APP_USER" /var/lib/greenhouse-edge
 
 # ───────────── 5. build (as the invoking user, inside the checkout) ─────────────
 
-log "step 5/7: build edge and dashboard"
-run_as_build pnpm --dir "$REPO_ROOT/edge" install --frozen-lockfile
-run_as_build pnpm --dir "$REPO_ROOT/edge" build
-[[ -f "$REPO_ROOT/edge/dist/main.js" ]] || die "edge build did not produce dist/main.js"
-[[ -f "$REPO_ROOT/edge/dist/dashboard/index.html" ]] || die "dashboard build did not produce dist/index.html"
+log "step 5/7: build edge, Sprout and the classic dashboard"
+# Keep each Vite/React toolchain with its own lockfile. Only dist is staged.
+run_as_build npm --prefix "$REPO_ROOT/frontend" ci --include=dev --no-audit --no-fund
+# Run in the package directory so Corepack reads the pinned pnpm version.
+(
+  cd "$REPO_ROOT/edge"
+  run_as_build pnpm install --frozen-lockfile
+  run_as_build pnpm build
+)
+for entry in main.js dashboard/index.html dashboard/classic/index.html; do
+  [[ -s "$REPO_ROOT/edge/dist/$entry" ]] || die "missing or empty build output: dist/$entry"
+done
 
 # Separate Caddy unit and configuration: do not change the distribution's Caddyfile
 # or service. Check the proxy before stopping the existing edge service.
@@ -317,7 +325,10 @@ install -m 0644 "$REPO_ROOT/edge/package.json" "$APP_ROOT/edge/package.json"
 install -m 0644 "$REPO_ROOT/edge/pnpm-lock.yaml" "$APP_ROOT/edge/pnpm-lock.yaml"
 
 # Production dependencies only, installed into the runtime tree (root-owned, read-only to the app).
-pnpm --dir "$APP_ROOT/edge" install --prod --frozen-lockfile
+(
+  cd "$APP_ROOT/edge"
+  pnpm install --prod --frozen-lockfile
+)
 
 chown -R root:root "$APP_ROOT"
 find "$APP_ROOT" -type d -exec chmod 0755 {} +
@@ -361,9 +372,10 @@ systemctl restart "$SERVICE"
 systemctl enable greenhouse-caddy >/dev/null
 systemctl restart greenhouse-caddy
 
+ca_cert=/var/lib/greenhouse-caddy/caddy/pki/authorities/local/root.crt
 healthy=0
 for _ in $(seq 1 20); do
-  if curl -fsS --max-time 2 --cacert /var/lib/greenhouse-caddy/caddy/pki/authorities/local/root.crt \
+  if curl -fsS --max-time 2 --cacert "$ca_cert" \
     "https://${lan_ip}/healthz" >/dev/null 2>&1; then
     healthy=1
     break
@@ -371,13 +383,32 @@ for _ in $(seq 1 20); do
   sleep 1
 done
 if (( healthy )); then
-  log "service healthy at https://${lan_ip}/ (dashboard) and /healthz"
+  log "service healthy at https://${lan_ip}/healthz"
 else
   warn "health check did not pass within 20 s. Inspect: journalctl -u $SERVICE -n 100 -o cat"
   exit 1
 fi
 
+if [[ "$(env_get DASHBOARD_DIR)" == "$APP_ROOT/edge/dist/dashboard" ]]; then
+  for page in / /classic/; do
+    curl -fsS --max-time 5 --cacert "$ca_cert" "https://${lan_ip}${page}" \
+      | cmp -s - "$APP_ROOT/edge/dist/dashboard${page}index.html" \
+      || die "HTTPS did not serve the installed dashboard at $page"
+  done
+  log "verified Sprout at https://${lan_ip}/ and classic at https://${lan_ip}/classic/"
+else
+  warn "custom DASHBOARD_DIR preserved. Set DASHBOARD_DIR=$APP_ROOT/edge/dist/dashboard to serve Sprout and classic."
+fi
+
 # ───────────── summary (no secrets) ─────────────
+
+sensor_target="Run sudo ot-ctl ipaddr mleid on the Pi once Thread is attached"
+if command -v ot-ctl >/dev/null 2>&1; then
+  mleid="$(timeout 5 ot-ctl ipaddr mleid 2>/dev/null | tr -d '\r' | awk '/^[[:xdigit:]:]+$/ && /:/ {print; exit}' || true)"
+  if [[ -n "$mleid" ]]; then
+    sensor_target="CONFIG_REPORT_DEST_ADDR=\"$mleid\""
+  fi
+fi
 
 tz="$(timedatectl show -p Timezone --value 2>/dev/null || true)"
 cat <<EOF
@@ -389,6 +420,8 @@ cat <<EOF
   CA certificate  : /var/lib/greenhouse-caddy/caddy/pki/authorities/local/root.crt
   create admin    : sudo sh -c 'set -a; . /etc/greenhouse/edge.env; cd /opt/greenhouse/edge; runuser -u greenhouse --preserve-environment -- node dist/infrastructure/database/manage-users.js bootstrap'
   CoAP ingest     : UDP $(env_get COAP_PORT) on [$(env_get COAP_HOST)] (sensor nodes use the Pi's Thread address)
+  Sensor firmware : $sensor_target
+                    CONFIG_REPORT_DEST_PORT=$(env_get COAP_PORT)
   timezone        : ${tz:-unknown} (daily irrigation cap uses this LOCAL day; check: timedatectl)
                     change: sudo timedatectl set-timezone <Area/City>, then: sudo systemctl restart $SERVICE
 

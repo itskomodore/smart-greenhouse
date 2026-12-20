@@ -1,3 +1,5 @@
+import { registerGardenRoutes } from '../../modules/plants/routes/garden.routes.js';
+import { gardenResponse, type GardenRepository } from '../../modules/plants/repositories/garden.repository.js';
 import Fastify, { type FastifyBaseLogger, type FastifyInstance } from 'fastify';
 import { z } from 'zod';
 import { plantProfileResponseSchema, plantOptionsResponseSchema, plantSuggestionSchema } from '../../contracts/plant.js';
@@ -28,6 +30,7 @@ import type { AuthStore } from '../../modules/accounts/repositories/account.repo
 import { LruMap } from '../lru-map.js';
 import { TokenBucket } from './rate-limit.js';
 import { errorBody } from './errors.js';
+import { commandSchema } from '../../contracts/runtime-telemetry.js';
 import { errorMessage, tryWithin } from '../deadline.js';
 import type { ApiBus, ApiController, ApiRepo } from '../ports.js';
 import { createSseHub, type SseHub } from './sse.js';
@@ -37,6 +40,7 @@ import type { NetworkInfo } from '../network.js';
 import type { IrrigationAdvice } from '../../modules/weather/services/weather-advice.service.js';
 
 export interface ApiOptions {
+  gardenStore?: GardenRepository;
   plantStore?: PlantRepository;
   geminiApiKey?: string;
   geminiModel?: string;
@@ -237,7 +241,12 @@ export async function createApi(opts: ApiOptions): Promise<Api> {
     'GET /api/settings': settingsResponseSchema,
     'PUT /api/settings': settingsResponseSchema,
     'POST /api/pump': pumpResponseSchema,
+    'GET /api/commands/:id': commandSchema,
     'POST /api/calibrate/:which': calibrationResponseSchema,
+    'GET /api/garden': gardenResponse,
+    'POST /api/garden': okResponseSchema,
+    'PUT /api/garden/:id': okResponseSchema,
+    'DELETE /api/garden/:id': okResponseSchema,
     'GET /api/plant-profile': plantProfileResponseSchema,
     'PUT /api/plant-profile': plantProfileResponseSchema,
     'GET /api/plant-profile/config-options': plantOptionsResponseSchema,
@@ -343,8 +352,15 @@ export async function createApi(opts: ApiOptions): Promise<Api> {
 
   registerPumpRoute({ app, auth, requireOperator, repo, controller, bus, startLimiter,
     settingsOrLastKnown, pumpSettingsMs, pumpDeadlineMs, log });
+  app.get<{ Params: { id: string } }>('/api/commands/:id', { onRequest: requireViewer }, async (req, reply) => {
+    const attempt = await tryWithin(repo.getCommand(req.params.id), dbReadMs);
+    if (!attempt.ok) return reply.code(503).send(errorBody('db_unavailable', 'Command status unavailable'));
+    if (!attempt.value) return reply.code(404).send(errorBody('not_found', 'Unknown command'));
+    return commandSchema.parse(attempt.value);
+  });
 
   registerSettingsRoutes({ app, requireViewer, requireAdmin, repo, tracker, bus, dbReadMs, now, log });
+  if (opts.gardenStore) registerGardenRoutes(app, requireViewer, requireAdmin, opts.gardenStore);
   if (opts.plantStore) registerPlantRoutes(app, requireViewer, requireAdmin, {
     store: opts.plantStore, repo, bus, apiKey: opts.geminiApiKey, model: opts.geminiModel ?? 'gemini-2.5-flash',
     advice: opts.irrigationAdvice, forecast: opts.weatherForecast, onSettings: opts.onPlantSettings,
