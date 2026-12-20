@@ -8,7 +8,7 @@
 #   2. pnpm via corepack
 #   3. system user `greenhouse`, /etc/greenhouse/edge.env (0600, root)
 #   4. SQLite state directory and DB_PATH default
-#   5. builds edge, Sprout and the classic dashboard as the invoking user
+#   5. builds edge and the Sprout dashboard as the invoking user
 #   6. stages a runtime tree under /opt/greenhouse (edge/dist, migrations, prod deps)
 #   7. runs migrations, installs systemd units + journald drop-in, enables and starts the service
 #
@@ -253,7 +253,7 @@ install -d -m 0750 -o "$APP_USER" -g "$APP_USER" /var/lib/greenhouse-edge
 
 # ───────────── 5. build (as the invoking user, inside the checkout) ─────────────
 
-log "step 5/7: build edge, Sprout and the classic dashboard"
+log "step 5/7: build edge and the Sprout dashboard"
 # Keep each Vite/React toolchain with its own lockfile. Only dist is staged.
 run_as_build npm --prefix "$REPO_ROOT/frontend" ci --include=dev --no-audit --no-fund
 # Run in the package directory so Corepack reads the pinned pnpm version.
@@ -262,7 +262,7 @@ run_as_build npm --prefix "$REPO_ROOT/frontend" ci --include=dev --no-audit --no
   run_as_build pnpm install --frozen-lockfile
   run_as_build pnpm build
 )
-for entry in main.js dashboard/index.html dashboard/classic/index.html; do
+for entry in main.js dashboard/index.html; do
   [[ -s "$REPO_ROOT/edge/dist/$entry" ]] || die "missing or empty build output: dist/$entry"
 done
 
@@ -390,14 +390,12 @@ else
 fi
 
 if [[ "$(env_get DASHBOARD_DIR)" == "$APP_ROOT/edge/dist/dashboard" ]]; then
-  for page in / /classic/; do
-    curl -fsS --max-time 5 --cacert "$ca_cert" "https://${lan_ip}${page}" \
-      | cmp -s - "$APP_ROOT/edge/dist/dashboard${page}index.html" \
-      || die "HTTPS did not serve the installed dashboard at $page"
-  done
-  log "verified Sprout at https://${lan_ip}/ and classic at https://${lan_ip}/classic/"
+  curl -fsS --max-time 5 --cacert "$ca_cert" "https://${lan_ip}/" \
+    | cmp -s - "$APP_ROOT/edge/dist/dashboard/index.html" \
+    || die "HTTPS did not serve the installed dashboard at /"
+  log "verified Sprout at https://${lan_ip}/"
 else
-  warn "custom DASHBOARD_DIR preserved. Set DASHBOARD_DIR=$APP_ROOT/edge/dist/dashboard to serve Sprout and classic."
+  warn "custom DASHBOARD_DIR preserved. Set DASHBOARD_DIR=$APP_ROOT/edge/dist/dashboard to serve Sprout."
 fi
 
 # ───────────── summary (no secrets) ─────────────

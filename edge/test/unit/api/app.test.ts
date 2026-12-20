@@ -31,9 +31,6 @@ beforeAll(() => {
   mkdirSync(join(dashDir, 'assets'));
   writeFileSync(join(dashDir, 'index.html'), '<!doctype html><title>dash</title>');
   writeFileSync(join(dashDir, 'assets', 'app.0a1b2c3d.js'), 'console.log(1)');
-  mkdirSync(join(dashDir, 'classic', 'assets'), { recursive: true });
-  writeFileSync(join(dashDir, 'classic', 'index.html'), '<!doctype html><title>classic</title>');
-  writeFileSync(join(dashDir, 'classic', 'assets', 'app.0a1b2c3d.js'), 'console.log(2)');
   writeFileSync(join(dashDir, 'favicon.txt'), 'icon');
 });
 
@@ -669,21 +666,6 @@ describe('dashboard and fallbacks', () => {
     const asset = await api(h).app.inject({ method: 'GET', url: '/assets/app.0a1b2c3d.js' });
     expect(asset.statusCode).toBe(200);
     expect(asset.headers['cache-control']).toBe('public, max-age=31536000, immutable');
-  });
-
-  it('serves classic HTML and assets independently of the main frontend', async () => {
-    const h = await harness({ dashboardDir: dashDir });
-    for (const url of ['/classic/', '/classic', '/classic/history?range=week']) {
-      const res = await api(h).app.inject({ method: 'GET', url });
-      expect(res.statusCode).toBe(200);
-      expect(res.headers['cache-control']).toBe('no-cache');
-      expect(res.body).toContain('<title>classic</title>');
-    }
-    const asset = await api(h).app.inject({ method: 'GET', url: '/classic/assets/app.0a1b2c3d.js' });
-    expect(asset.body).toBe('console.log(2)');
-    expect(asset.headers['cache-control']).toContain('immutable');
-    const missing = await api(h).app.inject({ method: 'GET', url: '/classic/assets/missing.js' });
-    expect(missing.statusCode).toBe(404);
   });
 
   it('SPA fallback: unknown client routes get index.html', async () => {

@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { Droplets } from "lucide-react";
 import { api, time } from "./edge";
+import { IrrigationAdvice, PlantProfilePanel } from "./EdgeTools";
 
 const pending = (cmd) => ["pending", "sent"].includes(cmd?.state);
 
@@ -239,6 +240,8 @@ export function Watering({ data, user, refresh, offline }) {
             </button>
           ))}
       </div>
+      <IrrigationAdvice />
+      <PlantProfilePanel canWrite={user.role === "admin" && !offline} onSaved={refresh} />
       <History events={events?.events} />
     </>
   );

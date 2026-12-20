@@ -12,7 +12,7 @@ Each module keeps HTTP or CoAP route registration in `routes/` and request handl
 
 `src/contracts/` contains Zod schemas and TypeScript contracts shared by the edge and dashboard. The edge validates API requests, response payloads, sensor payloads and actuator replies; the dashboard validates request bodies, response payloads and SSE events. Shared telemetry and account types are derived from Zod. Firmware is written in C and does not import these TypeScript contracts; cross-device behavior is documented in the repository-root `contracts/`.
 
-Sprout (`../frontend`) is served at `/` and the classic dashboard (`dashboard/`) at `/classic/`. Both use the same `/api` and session cookie. On a deployed Pi, Caddy terminates HTTPS and proxies to the loopback HTTP listener. Firmware uses CoAP/UDP over Thread. The shared wire contracts are in [contracts/](../contracts/README.md).
+Sprout (`../frontend`) is the single edge dashboard served at `/`. On a deployed Pi, Caddy terminates HTTPS and proxies to the loopback HTTP listener. Firmware uses CoAP/UDP over Thread. The shared wire contracts are in [contracts/](../contracts/README.md).
 
 ## Development
 
@@ -26,7 +26,7 @@ pnpm test
 pnpm dev
 ```
 
-`pnpm build` packages the server, migrations and both browser builds in `dist/`. Use `pnpm start` to serve that build or `pnpm build:dashboard` to rebuild just the browser assets.
+`pnpm build` packages the server, migrations and the Sprout browser build in `dist/`. Use `pnpm start` to serve that build or `pnpm build:dashboard` to rebuild just the browser assets.
 
 Create the initial admin as described in the [root README](../README.md). Use `pnpm mock-actuator` to exercise pump commands without hardware. `../sim/` supplies a simulated sensor. See the [development guide](../docs/DEVELOPMENT.md) for environment settings, troubleshooting, and safety invariants.
 

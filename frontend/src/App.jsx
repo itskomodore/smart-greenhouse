@@ -12,11 +12,11 @@ import {
   Radio,
   ChartSpline,
   Search,
-  Settings2,
   Sprout,
   UserRound,
 } from "lucide-react";
-import { api, EDGE_BUILD, plantViews, time } from "./edge";
+import { api, plantViews, time } from "./edge";
+import { AccountsPanel, ChangePasswordPanel, NetworkCard, SoilCalibration } from "./EdgeTools";
 import { Detail, PlantCard, PlantEditor } from "./Garden";
 import { Watering, History } from "./Watering";
 
@@ -114,11 +114,6 @@ function AuthPage({ onSubmit, error, busy }) {
               <ArrowUpRight size={16} />
             </button>
           </form>
-          {EDGE_BUILD && (
-            <a className="text-button" href="/classic/">
-              Open classic Edge dashboard <ArrowUpRight size={14} />
-            </a>
-          )}
         </section>
       </div>
     </main>
@@ -419,26 +414,36 @@ function Dashboard({ user, signedOut }) {
     page = <Analytics plants={plants} settings={settings} />;
   else if (active === "devices")
     page = (
-      <section className="panel">
-        <Health status={offline ? null : status} />
-        <p>Sensor nodes register on their first valid CoAP report. Select a node to see its history.</p>
-        {plants
-          .filter((p) => p.device_uid)
-          .map((p) => (
-            <button key={p.key} className="reading-row" onClick={() => showPlant(p.key)}>
-              <Radio size={18} />
-              <div>
-                <strong>{p.device_uid}</strong>
-                <small>{time(p.reading?.ts)}</small>
-              </div>
-              <span>{offline ? "Unknown" : p.stale ? "Stale" : "Online"}</span>
-              <ChevronRight size={16} />
-            </button>
-          ))}
-        <div className="reading-row">
-          <Droplets size={18} /> Main pump · {offline ? "unknown" : (status?.pump.state ?? "unknown")}
-        </div>
-      </section>
+      <>
+        <section className="panel">
+          <Health status={offline ? null : status} />
+          <p>Sensor nodes register on their first valid CoAP report. Select a node to see its history.</p>
+          {plants
+            .filter((p) => p.device_uid)
+            .map((p) => (
+              <button key={p.key} className="reading-row" onClick={() => showPlant(p.key)}>
+                <Radio size={18} />
+                <div>
+                  <strong>{p.device_uid}</strong>
+                  <small>{time(p.reading?.ts)}</small>
+                </div>
+                <span>{offline ? "Unknown" : p.stale ? "Stale" : "Online"}</span>
+                <ChevronRight size={16} />
+              </button>
+            ))}
+          <div className="reading-row">
+            <Droplets size={18} /> Main pump · {offline ? "unknown" : (status?.pump.state ?? "unknown")}
+          </div>
+        </section>
+        <SoilCalibration
+          latest={data.latest?.reading}
+          settings={settings}
+          status={status}
+          canWrite={user.role === "admin" && !offline}
+          onCalibrated={refresh}
+        />
+        <NetworkCard network={status?.network} />
+      </>
     );
   else if (active === "alerts")
     page = (
@@ -460,22 +465,27 @@ function Dashboard({ user, signedOut }) {
     );
   else
     page = (
-      <section className="panel">
-        <div className="reading-row">
-          <UserRound size={20} />
-          {user.username} · {user.role}
-        </div>
-        {EDGE_BUILD && (
-          <a className="nav-link" href="/classic/">
-            <Settings2 size={18} />
-            Edge dashboard & account settings
-          </a>
+      <>
+        <section className="panel">
+          <div className="reading-row">
+            <UserRound size={20} />
+            {user.username} · {user.role}
+          </div>
+          <button className="sign-out-button" onClick={logout}>
+            Sign out
+          </button>
+          {logoutError && <p role="alert">{logoutError}</p>}
+        </section>
+        <ChangePasswordPanel onChanged={signedOut} />
+        {user.role === "admin" && (
+          <AccountsPanel
+            currentUser={user}
+            onCurrentUser={(next) => {
+              if (next.disabled) signedOut();
+            }}
+          />
         )}
-        <button className="sign-out-button" onClick={logout}>
-          Sign out
-        </button>
-        {logoutError && <p role="alert">{logoutError}</p>}
-      </section>
+      </>
     );
   return (
     <div className="app-shell">
@@ -483,12 +493,6 @@ function Dashboard({ user, signedOut }) {
         <Logo />
         <span className="nav-caption">YOUR SPACE</span>
         <Navigation {...nav} />
-        {EDGE_BUILD && (
-          <a className="nav-link" href="/classic/">
-            <Settings2 size={18} />
-            Edge dashboard
-          </a>
-        )}
         <div className="sidebar-bottom">
           <button className="profile-link" onClick={() => navigate("profile")}>
             <span className="avatar">{initials}</span>
