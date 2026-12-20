@@ -35,7 +35,20 @@ export function openCloud(path) {
   const series = db.prepare(`SELECT min(ts) AS ts, round(avg(soil_pct),2) AS soil_pct,
     round(avg(t),2) AS t, round(avg(rh),2) AS rh, round(avg(light_pct),2) AS light_pct
     FROM samples WHERE edge_id=? AND node_id=? AND ts BETWEEN ? AND ?
-    GROUP BY unixepoch(ts)/? ORDER BY ts`);
+    GROUP BY unixepoch(ts)/CAST(? AS INTEGER) ORDER BY ts`);
+
+  const markers = db.prepare(`SELECT min(ts_start) ts, count(*) n FROM watering
+    WHERE edge_id=? AND ts_start BETWEEN ? AND ?
+    GROUP BY unixepoch(ts_start)/CAST(? AS INTEGER) ORDER BY min(ts_start)`);
+  const compare = db.prepare(`
+    WITH means AS (
+      SELECT edge_id,count(*) samples,avg(t) t,avg(rh) rh,avg(soil_pct) soil_pct,avg(light_pct) light_pct
+      FROM samples WHERE ts BETWEEN ? AND ? GROUP BY edge_id
+    )
+    SELECT e.edge_id, coalesce(samples,0) samples,t,rh,soil_pct,light_pct,
+      (SELECT count(*) FROM watering w WHERE w.edge_id=e.edge_id AND ts_start BETWEEN ? AND ?) runs,
+      (SELECT count(*) FROM alarm_log a WHERE a.edge_id=e.edge_id AND since BETWEEN ? AND ?) alerts
+    FROM edges e LEFT JOIN means USING(edge_id) ORDER BY e.edge_id`);
 
   function ingest({ edge_id: edge, events, status }) {
     const now = new Date().toISOString();
@@ -77,6 +90,11 @@ export function openCloud(path) {
 
   return {
     ingest,
+    analytics(hours) {
+      const end = Date.now();
+      const range = [new Date(end - hours * 3600000).toISOString(), new Date(end).toISOString()];
+      return compare.all(...range, ...range, ...range);
+    },
     overview() {
       return db
         .prepare('SELECT * FROM edges ORDER BY edge_id')
@@ -91,7 +109,8 @@ export function openCloud(path) {
       const end = Date.now();
       const from = new Date(end - hours * 3600000).toISOString();
       const readings = node ? series.all(edge, node, from, new Date(end).toISOString(), hours * 10) : [];
-      return { readings, watering: history.all(edge), alerts: alerts.all(edge) };
+      const runs = markers.all(edge, from, new Date(end).toISOString(), hours * 10);
+      return { readings, runs, end, watering: history.all(edge), alerts: alerts.all(edge) };
     },
     close: () => db.close(),
   };

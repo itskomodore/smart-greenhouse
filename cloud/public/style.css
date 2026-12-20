@@ -144,7 +144,7 @@ aside button {
   text-align: left;
   overflow-wrap: anywhere;
 }
-aside button[aria-pressed='true'] {
+aside button[aria-pressed="true"] {
   background: var(--lime);
   color: var(--pine);
   font-weight: 600;
@@ -211,7 +211,7 @@ select {
   border-radius: 17px;
   text-align: left;
 }
-.metrics button[aria-pressed='true'] {
+.metrics button[aria-pressed="true"] {
   background: var(--pine);
   color: var(--lime);
 }
@@ -309,5 +309,171 @@ select {
   }
   h2 {
     font-size: 21px;
+  }
+}
+
+:root {
+  color: #293d2d;
+  background: #f5f8ee;
+  --pine: #244832;
+  --lime: #edf7d6;
+  --line: #e7e9df;
+}
+main,
+aside,
+nav,
+.bottom > * {
+  min-width: 0;
+}
+aside {
+  background: #fbfcf7;
+  border-right: 1px solid var(--line);
+}
+aside,
+aside button,
+aside .label,
+footer {
+  color: var(--pine);
+}
+aside button[aria-pressed="true"] {
+  background: var(--pine);
+  color: var(--lime);
+}
+#pages {
+  padding-bottom: 16px;
+  border-bottom: 1px solid var(--line);
+}
+#totals,
+.facts,
+#cards {
+  display: grid;
+  gap: 14px;
+}
+#totals {
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  margin: 24px 0;
+}
+#cards {
+  grid-template-columns: repeat(auto-fit, minmax(min(300px, 100%), 1fr));
+}
+#totals div,
+.site-card,
+.metrics button,
+.panel {
+  background: #fffefa;
+  border: 1px solid var(--line);
+  border-radius: 16px;
+}
+#totals div,
+.site-card {
+  padding: 20px;
+  text-align: left;
+  font-size: 13px;
+  color: #55644f;
+}
+#totals div:first-child {
+  background: var(--pine);
+  color: var(--lime);
+}
+#totals strong,
+.facts strong {
+  display: block;
+  font:
+    30px Georgia,
+    serif;
+  margin-top: 6px;
+}
+.site-card:hover {
+  border-color: #62976b;
+  box-shadow: 0 5px 20px #293d2d0a;
+}
+.site-card h2 {
+  color: var(--pine);
+  font-size: 25px;
+}
+.facts {
+  grid-template-columns: 1fr 1fr;
+  padding: 18px 0;
+  margin: 16px 0;
+  border-block: 1px solid var(--line);
+}
+.facts strong {
+  font: 600 16px system-ui;
+  overflow-wrap: anywhere;
+}
+.good,
+.site-card .warn {
+  border-radius: 22px;
+  padding: 5px 10px;
+}
+.good {
+  background: #e4f3d8;
+  color: #305832;
+}
+.site-card .warn {
+  background: #ffeadb;
+}
+#scope,
+.site-card small,
+.bottom small {
+  font-size: 13px;
+  color: #576c5a;
+}
+#markers {
+  color: #28688c;
+  font-size: 13px;
+}
+#sites {
+  overflow: auto;
+  max-height: 50vh;
+}
+#search {
+  flex: 1;
+  min-width: 140px;
+}
+@media (max-width: 1000px) {
+  aside {
+    border-bottom: 1px solid var(--line);
+    gap: 6px;
+  }
+  #pages {
+    padding: 0;
+    border: 0;
+  }
+  #pages button {
+    padding: 10px 7px;
+    font-size: 13px;
+  }
+  #sites {
+    max-width: 100%;
+  }
+  #shell {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+@media (max-width: 640px) {
+  #totals {
+    grid-template-columns: 1fr 1fr;
+    gap: 9px;
+  }
+  #totals div {
+    padding: 14px;
+  }
+  aside,
+  main {
+    padding-inline: 14px;
+  }
+  .metrics strong {
+    font-size: 24px;
+  }
+  .brand {
+    font-size: 20px;
+  }
+  .bottom {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  #pages {
+    gap: 0;
+    justify-content: space-between;
   }
 }

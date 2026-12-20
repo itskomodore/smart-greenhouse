@@ -47,6 +47,8 @@ export interface ApiOptions {
   weatherForecast?: () => unknown;
   onPlantSettings?: (settings: Settings) => void;
   /** Network addresses shown on the dashboard (Thread/OTBR + LAN). Optional; omitted in tests. */
+  trends?: (node: string, hours: number, end: number) => unknown;
+  syncHealth?: () => { enabled: boolean; failed: boolean; last_ack: string | null; pending: number };
   network?: () => NetworkInfo;
   irrigationAdvice?: () => IrrigationAdvice;
   repo: ApiRepo;
@@ -294,6 +296,20 @@ export async function createApi(opts: ApiOptions): Promise<Api> {
   registerReadingsRoutes({ app, requireViewer, repo, tracker, dbReadMs, now, ageSeconds, log });
   registerEventRoutes(app, requireViewer, repo, log);
   registerAdviceRoute(app, requireViewer, opts.irrigationAdvice);
+
+  if (opts.trends) {
+    const read = opts.trends;
+    app.get<{ Querystring: { node?: string; hours?: string } }>('/api/trends', { onRequest: requireViewer }, async (req, reply) => {
+      const { node, hours } = req.query;
+      if (typeof node !== 'string' || !node || node.length > 128 || !hours || !['6','24','168'].includes(hours))
+        return reply.code(400).send(errorBody('validation_error', 'Invalid node or time window'));
+      return read(node, Number(hours), now());
+    });
+  }
+  if (opts.syncHealth) {
+    const read = opts.syncHealth;
+    app.get('/api/sync-health', { onRequest: requireViewer }, async () => read());
+  }
 
   app.get('/api/status', { onRequest: requireViewer }, async () => {
     const [settings, alarms, dbNodes] = await Promise.all([

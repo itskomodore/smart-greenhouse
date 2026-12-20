@@ -152,3 +152,47 @@ test('alarm history, sample identity and site status survive restart', async (t)
   assert.equal(detail.alerts.length, 1);
   assert.ok(detail.alerts[0].cleared_at);
 });
+
+test('analytics separates sites, excludes old samples and includes pump markers', async (t) => {
+  const app = setup(t);
+  assert.equal((await app.inject('/api/analytics')).statusCode, 401);
+  const headers = await signIn(app);
+  const old = new Date(Date.now() - 8 * 3600000).toISOString();
+  await send(app, 'east', []);
+  await send(app, 'west', [
+    reading({ ts: old, t: 15 }),
+    reading({}),
+    event('v1.irrigation', {
+      id: 1,
+      ts_start: date,
+      ts_end: null,
+      trigger: 'manual',
+      reason: 'operator',
+      result: 'running',
+    }),
+  ]);
+  const get = async (url) => (await app.inject({ url, headers })).json();
+  const { sites } = await get('/api/analytics?hours=6');
+  assert.equal(sites[0].samples, 0);
+  assert.equal(sites[1].t, 25);
+  assert.equal(sites[1].runs, 1);
+  assert.equal((await get('/api/analytics?hours=24')).sites[1].t, 20);
+  assert.equal((await get('/api/history?edge=west&node=node-a')).runs[0].n, 1);
+  assert.equal((await app.inject({ url: '/api/analytics?hours=0', headers })).statusCode, 400);
+});
+
+test('weekly history aggregates a whole day of minute samples into at most 53 intervals', () => {
+  const db = openCloud(':memory:');
+  try {
+    const end = Date.now();
+    const events = Array.from({ length: 1440 }, (_, i) =>
+      reading({ ts: new Date(end - (i + 1) * 60000).toISOString() }),
+    );
+    db.ingest({ edge_id: 'west', status, events });
+    const rows = db.detail('west', 'node-a', 168).readings;
+    assert.ok(rows.length >= 52 && rows.length <= 53);
+    assert.equal(rows[0].ts, events.at(-1).payload.data.ts);
+  } finally {
+    db.close();
+  }
+});

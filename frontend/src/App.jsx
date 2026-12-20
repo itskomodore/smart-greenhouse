@@ -1,3 +1,4 @@
+import { Summary, Analytics, Health } from "./Insights";
 import { useCallback, useEffect, useRef, useState } from "react";
 import {
   ArrowUpRight,
@@ -9,6 +10,7 @@ import {
   Home,
   Plus,
   Radio,
+  ChartSpline,
   Search,
   Settings2,
   Sprout,
@@ -22,8 +24,9 @@ const navigation = [
   ["home", "Home", Home],
   ["garden", "Garden", Flower2],
   ["watering", "Watering", Droplets],
-  ["devices", "Devices", Radio],
+  ["devices", "System health", Radio],
   ["alerts", "Alerts", Bell],
+  ["analytics", "Analytics", ChartSpline],
   ["profile", "Profile", UserRound],
 ];
 function Logo() {
@@ -38,7 +41,7 @@ function Logo() {
 function Navigation({ active, navigate, count, mobile = false }) {
   return (
     <nav className={mobile ? "bottom-nav" : "side-nav"} aria-label="Main navigation">
-      {navigation.slice(0, 5).map(([id, label, Icon]) => (
+      {navigation.slice(0, -1).map(([id, label, Icon]) => (
         <button
           key={id}
           className={(mobile ? "bottom-nav-item" : "nav-link") + (id === active ? " active" : "")}
@@ -48,7 +51,7 @@ function Navigation({ active, navigate, count, mobile = false }) {
             <Icon size={18} />
             {mobile && id === "alerts" && count > 0 && <i />}
           </span>
-          {label}
+          {mobile && id === "devices" ? "Health" : label}
           {!mobile && id === "alerts" && count > 0 && <small className="nav-count">{count}</small>}
         </button>
       ))}
@@ -340,6 +343,7 @@ function Dashboard({ user, signedOut }) {
             </button>
           )}
         </div>
+        {home && <Summary status={offline ? null : status} navigate={navigate} />}
         {home ? (
           <section className="notice-card">
             <span className="notice-icon">
@@ -411,9 +415,12 @@ function Dashboard({ user, signedOut }) {
         offline={offline || errors.includes("settings")}
       />
     );
+  else if (active === "analytics")
+    page = <Analytics plants={plants} settings={settings} />;
   else if (active === "devices")
     page = (
       <section className="panel">
+        <Health status={offline ? null : status} />
         <p>Sensor nodes register on their first valid CoAP report. Select a node to see its history.</p>
         {plants
           .filter((p) => p.device_uid)

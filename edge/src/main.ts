@@ -7,6 +7,7 @@
  * effort, bounded) → CoAP close → timers off → database close → exit. Unhandled rejections are logged
  * and never exit the process.
  */
+import { trends } from './infrastructure/database/trends.js';
 import { randomUUID } from 'node:crypto';
 import { resolve } from 'node:path';
 import { createApi, type Api } from './infrastructure/http/app.js';
@@ -136,6 +137,7 @@ async function main(): Promise<void> {
   // ───── repo stack ─────
   const settingsDefaults = bootSettingsDefaults(cfg);
   const authStore = createAuthStore(db);
+  const syncHealth = { enabled: cfg.CLOUD_ENABLED, failed: false, last_ack: null as string | null };
   const local = new SqliteRepo(db, { settingsDefaults, sync: cfg.CLOUD_ENABLED });
   const buffered = new BufferedRepo(local, {
     maxBuffer: cfg.DB_BUFFER_MAX,
@@ -192,6 +194,11 @@ async function main(): Promise<void> {
 
   try {
     api = await createApi({
+      trends: (node, hours, end) => trends(db, node, hours, end),
+      syncHealth: () => {
+        const row = db.prepare("SELECT count(*) AS n FROM outbox WHERE sent_at IS NULL AND kind IN ('v1.reading','v1.irrigation','v1.alarm')").get();
+        return { ...syncHealth, pending: Number(row?.n) };
+      },
       gardenStore: createGardenRepository(db),
       plantStore: createPlantRepository(db, bootSettingsDefaults(cfg)),
       openrouterApiKey: cfg.OPENROUTER_API_KEY,
@@ -291,8 +298,16 @@ async function main(): Promise<void> {
       try {
         const expired = local.pruneCloudQueue();
         if (expired) log.warn({ count: expired }, 'expired unsynced telemetry after 30 days');
-        await pumpOutbox({ repo: buffered, gateway, log });
+        await pumpOutbox({ repo: buffered, gateway: {
+          async push(rows) {
+            const result = await gateway.push(rows);
+            syncHealth.failed = rows.length !== result.sentIds.length;
+            if (!syncHealth.failed) syncHealth.last_ack = new Date().toISOString();
+            return result;
+          },
+        }, log });
       } catch (err) {
+        syncHealth.failed = true;
         log.warn({ err: errorMessage(err) }, 'cloud sync failed, retrying next interval');
       } finally {
         syncing = false;

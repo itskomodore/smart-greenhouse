@@ -463,3 +463,33 @@ button:disabled { cursor:not-allowed; opacity:.58; transform:none; }
   .pump-actions button { flex:1; font-size:13px; }
   .bottom-nav-item { font-size:11px; }
 }
+
+.overview-grid,.health-grid { display:grid; grid-template-columns:repeat(4,minmax(0,1fr)); gap:12px; margin-bottom:20px; }
+.overview-grid button,.health-grid div { text-align:left; padding:16px; border:1px solid var(--line); border-radius:16px; background:var(--surface); color:#55644f; font-size:13px; }
+.overview-grid svg { display:block; margin-bottom:14px; }
+.overview-grid strong,.health-grid strong { display:block; margin-top:6px; font:24px var(--serif); }
+.health-grid strong { font:600 15px "DM Sans",sans-serif; }
+.health-grid div { background:var(--paper); }
+.overview-grid button:last-child,.overview-grid button:hover,.metric-switch button[aria-pressed=true] { background:var(--green-dark);color:#edf7d6; }
+.node-picker,.metric-switch,.trend-panel .section-title { display:flex;flex-wrap:wrap;align-items:center;gap:8px;margin-bottom:18px; }
+.node-picker select,.metric-switch button { border:1px solid var(--line); border-radius:12px; background:var(--surface); font:inherit; color:var(--green); padding:10px 13px;max-width:100%; }
+.trend-panel { min-width:0; }
+.trend-panel p { color:#54654e; font-size:13px; }
+.trend-panel .run-key { color:#28688c; }
+.trend-panel .range-picker button { font-size:13px;min-height:36px;color:var(--green); }
+.trend-plot { display:flex; gap:10px; margin-top:24px; }
+.trend-labels,.trend-times { display:flex;justify-content:space-between;font:11px var(--mono);color:#637462; }
+.trend-labels { flex-direction:column; }
+.trend-times { margin:8px 0 22px;gap:15px; }
+.trend-times span:last-child { text-align:right; }
+.trend-plot svg { height:190px; flex:1;min-width:0;overflow:visible; }
+@media(max-width:1050px) {
+  .overview-grid,.health-grid {grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;}
+}
+@media(max-width:560px) {
+  .overview-grid button,.health-grid div { padding:12px; }
+  .bottom-nav-item { padding:0;min-width:0;font-size:10px; }
+  .metric-switch { display:grid;grid-template-columns:1fr 1fr; }
+  .metric-switch button { padding:11px 3px;font-size:13px; }
+  .trend-plot svg { height:150px; }
+}

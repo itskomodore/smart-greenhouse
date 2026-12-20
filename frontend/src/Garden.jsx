@@ -1,4 +1,5 @@
-import { useState, useEffect } from "react";
+import { Chart } from "./Insights";
+import { useState } from "react";
 import { ArrowLeft, ChevronRight, Droplets, Sun, Thermometer, X } from "lucide-react";
 import { api, time } from "./edge";
 import plant from "./assets/plant.jpg";
@@ -135,111 +136,6 @@ export function PlantEditor({ initial, garden, close, saved }) {
         </form>
       </section>
     </div>
-  );
-}
-
-function Chart({ uid, timestamp, settings }) {
-  const [hours, setHours] = useState(24);
-  const [series, setSeries] = useState(null);
-  useEffect(() => {
-    const controller = new AbortController();
-    const end = Date.now();
-    const start = end - hours * 3600000;
-    const params = new URLSearchParams({
-      node_id: uid,
-      from: new Date(start).toISOString(),
-      to: new Date(end).toISOString(),
-      limit: 1000,
-    });
-    api("/readings?" + params, { signal: AbortSignal.any([controller.signal, AbortSignal.timeout(8500)]) })
-      .then(({ readings }) => {
-        if (!controller.signal.aborted) setSeries({ readings, start, end, hours });
-      })
-      .catch(() => {
-        if (!controller.signal.aborted) setSeries({ error: true, hours });
-      });
-    return () => controller.abort();
-  }, [uid, timestamp, hours]);
-  const loading = series?.hours !== hours;
-  const groups = [];
-  let previous;
-  for (const row of series?.readings ?? []) {
-    const t = Date.parse(row.ts);
-    if (row.soil_pct == null) {
-      previous = undefined;
-      continue;
-    }
-    if (!previous || t - previous > (settings?.stale_timeout_s ?? 900) * 1000) groups.push([]);
-    const x = ((t - series.start) / (series.end - series.start)) * 520;
-    groups.at(-1).push({ x, y: 126 - row.soil_pct * 1.26 });
-    previous = t;
-  }
-  return (
-    <section className="panel soil-panel">
-      <div className="panel-heading">
-        <h2>Soil moisture</h2>
-        <div className="range-picker">
-          {[6, 24, 168].map((n) => (
-            <button key={n} className={hours === n ? "selected" : ""} onClick={() => setHours(n)}>
-              {n === 168 ? "7d" : n + "h"}
-            </button>
-          ))}
-        </div>
-      </div>
-      {loading ? (
-        <p>Loading history…</p>
-      ) : series.error ? (
-        <p role="alert">History unavailable.</p>
-      ) : !groups.length ? (
-        <p>No soil measurements in this period.</p>
-      ) : (
-        <div className="chart chart-detailed">
-          <div className="chart-axis">
-            <span>100</span>
-            <span>75</span>
-            <span>50</span>
-            <span>25</span>
-            <span>0</span>
-          </div>
-          <svg
-            viewBox="0 0 520 126"
-            role="img"
-            aria-label="Soil moisture percent"
-            preserveAspectRatio="none"
-          >
-            {settings && (
-              <rect
-                width="520"
-                y={126 - settings.high_threshold * 1.26}
-                height={(settings.high_threshold - settings.low_threshold) * 1.26}
-                fill="#edf4e9"
-              />
-            )}
-            {groups.map((g, i) => (
-              <g key={i}>
-                <polyline
-                  points={g.map((p) => p.x + "," + p.y).join(" ")}
-                  fill="none"
-                  stroke="#487452"
-                  strokeWidth="2"
-                  vectorEffect="non-scaling-stroke"
-                />
-                <circle cx={g.at(-1).x} cy={g.at(-1).y} r="2.4" fill="#b8794e" />
-              </g>
-            ))}
-          </svg>
-          <div className="chart-times">
-            <span>{time(series.start)}</span>
-            <span>{time(series.end)}</span>
-          </div>
-        </div>
-      )}
-      {settings && (
-        <p>
-          Controller thresholds · {settings.low_threshold}–{settings.high_threshold}%
-        </p>
-      )}
-    </section>
   );
 }
 

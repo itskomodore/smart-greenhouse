@@ -169,6 +169,11 @@ export function createCloud({ path, keys, viewer, secure = true }) {
     edges: store.overview(),
     now: Date.now(),
   }));
+  app.get('/api/analytics', { onRequest: authorize }, async (req, reply) => {
+    const period = query.shape.hours.safeParse(req.query.hours);
+    if (!period.success) return reply.code(400).send({ error: 'Invalid range' });
+    return { sites: store.analytics(Number(period.data)) };
+  });
   app.get('/api/history', { onRequest: authorize }, async (req, reply) => {
     const parsed = query.safeParse(req.query);
     if (!parsed.success) return reply.code(400).send({ error: 'Invalid range' });

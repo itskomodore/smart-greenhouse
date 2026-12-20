@@ -19,6 +19,7 @@ CREATE TABLE IF NOT EXISTS samples (
   FOREIGN KEY(edge_id,event_id) REFERENCES receipts(edge_id,event_id),
   CHECK(soil_pct BETWEEN 0 AND 100 AND light_pct BETWEEN 0 AND 100)
 );
+CREATE INDEX IF NOT EXISTS samples_time ON samples(ts);
 CREATE INDEX IF NOT EXISTS samples_series ON samples(edge_id,node_id,ts DESC,seq DESC);
 CREATE TABLE IF NOT EXISTS nodes (
   edge_id TEXT NOT NULL REFERENCES edges(edge_id),
