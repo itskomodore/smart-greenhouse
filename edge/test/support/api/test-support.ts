@@ -229,7 +229,7 @@ export interface Harness {
 }
 
 export async function buildHarness(
-  over: Partial<Pick<ApiOptions, 'dashboardDir' | 'heartbeatMs' | 'maxStreamClients' | 'pumpDeadlineMs' | 'pumpSettingsMs' | 'dbReadMs' | 'plantStore' | 'gardenStore' | 'openrouterApiKey'>> = {},
+  over: Partial<Pick<ApiOptions, 'dashboardDir' | 'heartbeatMs' | 'maxStreamClients' | 'pumpDeadlineMs' | 'pumpSettingsMs' | 'dbReadMs' | 'plantStore' | 'gardenStore' | 'openrouterApiKey' | 'publicOrigin' | 'allowedOrigins'>> = {},
 ): Promise<Harness> {
   const repo = new FakeRepo();
   const controller = new FakeController();
@@ -241,7 +241,8 @@ export async function buildHarness(
     controller,
     bus,
     authStore,
-    publicOrigin: TEST_ORIGIN,
+    publicOrigin: over.publicOrigin ?? TEST_ORIGIN,
+    ...(over.allowedOrigins ? { allowedOrigins: over.allowedOrigins } : {}),
     dashboardDir: over.dashboardDir ?? '/nonexistent-dashboard-dir',
     log: createLogger('api-test', 'silent'),
     now: () => clock.t,

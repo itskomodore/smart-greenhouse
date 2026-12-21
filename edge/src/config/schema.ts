@@ -18,6 +18,7 @@ export const EnvSchema = z.object({
   HTTP_HOST: z.string().default('127.0.0.1'),
   HTTP_PORT: z.coerce.number().int().default(8080),
   PUBLIC_ORIGIN: z.string().default('http://localhost:8080'),
+  ALLOWED_ORIGINS: z.string().default('').transform((raw) => raw.split(',').map((s) => s.trim()).filter(Boolean)),
   DASHBOARD_DIR: z.string().default('dist/dashboard')
     .transform((dir) => dir === '../dashboard/dist' ? 'dist/dashboard' : dir),
 
@@ -82,6 +83,24 @@ export const EnvSchema = z.object({
       path: ['PUBLIC_ORIGIN'],
       message: 'Use an HTTPS origin without a path, or the matching HTTP loopback origin in development',
     });
+  }
+  for (const entry of e.ALLOWED_ORIGINS) {
+    try {
+      if (entry.startsWith('https://*.')) {
+        const rest = entry.slice('https://*.'.length);
+        const url = new URL(`https://${rest}`);
+        if (url.origin !== `https://${rest}` || !url.hostname.includes('.') || url.hostname.includes('*')) throw new Error();
+      } else {
+        const url = new URL(entry);
+        if (entry.includes('*') || url.origin !== entry || (url.protocol !== 'https:' && url.protocol !== 'http:')) throw new Error();
+      }
+    } catch {
+      ctx.addIssue({
+        code: 'custom',
+        path: ['ALLOWED_ORIGINS'],
+        message: `Invalid origin pattern "${entry}"; use exact http(s) origins or https://*.domain.tld`,
+      });
+    }
   }
   if (e.SOIL_DRY_RAW === e.SOIL_WET_RAW) {
     ctx.addIssue({ code: 'custom', message: 'SOIL_DRY_RAW must differ from SOIL_WET_RAW' });

@@ -1,12 +1,14 @@
 import { afterEach, describe, expect, it } from 'vitest';
+import { EnvSchema } from '../../../src/config/schema.js';
+import { hashPassword } from '../../../src/modules/accounts/services/password.service.js';
 import { authHeader, buildHarness, roleHeader, TEST_ORIGIN, T0, type Harness } from '../../support/api/test-support.js';
 
 const harnesses: Harness[] = [];
 const initialPassword = 'f7h2m';
 const newPassword = 'x'.repeat(128);
 
-async function setup(): Promise<Harness> {
-  const h = await buildHarness();
+async function setup(over: Parameters<typeof buildHarness>[0] = {}): Promise<Harness> {
+  const h = await buildHarness(over);
   harnesses.push(h);
   return h;
 }
@@ -127,5 +129,90 @@ describe('local account API', () => {
     const outage = await api.app.inject({ url: '/api/status', headers: authHeader });
     expect(outage.statusCode).toBe(503);
     expect((await api.app.inject({ url: '/healthz' })).statusCode).toBe(200);
+  });
+
+  it('allows wildcard HTTPS tunnel origins and rejects non-matching origins', async () => {
+    const { api, authStore } = await setup({ allowedOrigins: ['https://*.trycloudflare.com'] });
+    await authStore.bootstrapAdmin('owner', await hashPassword(initialPassword));
+
+    const allowed = await api.app.inject({
+      method: 'POST',
+      url: '/api/auth/login',
+      headers: { origin: 'https://abc-123.trycloudflare.com' },
+      payload: { username: 'owner', password: initialPassword },
+    });
+    expect(allowed.statusCode).toBe(200);
+    const setCookie = String(allowed.headers['set-cookie']);
+    expect(setCookie).toContain('__Host-greenhouse_session=');
+    expect(setCookie).toContain('; Secure');
+
+    for (const badOrigin of ['https://evil.com', 'https://trycloudflare.com', 'http://abc-123.trycloudflare.com']) {
+      const rejected = await api.app.inject({
+        method: 'POST',
+        url: '/api/auth/login',
+        headers: { origin: badOrigin },
+        payload: { username: 'owner', password: initialPassword },
+      });
+      expect(rejected.statusCode).toBe(403);
+      expect(rejected.json().error).toBe('invalid_origin');
+    }
+  });
+
+  it('supports mixed local HTTP and HTTPS tunnel origins with matching cookies', async () => {
+    const { api, authStore } = await setup({
+      publicOrigin: 'http://localhost:8080',
+      allowedOrigins: ['https://*.trycloudflare.com'],
+    });
+    await authStore.bootstrapAdmin('owner', await hashPassword(initialPassword));
+
+    const localLogin = await api.app.inject({
+      method: 'POST',
+      url: '/api/auth/login',
+      headers: { origin: 'http://localhost:8080' },
+      payload: { username: 'owner', password: initialPassword },
+    });
+    expect(localLogin.statusCode).toBe(200);
+    const localSetCookie = String(localLogin.headers['set-cookie']);
+    expect(localSetCookie).toMatch(/^greenhouse_session=/);
+    expect(localSetCookie).not.toContain('; Secure');
+    const localCookie = localSetCookie.split(';')[0]!;
+    expect((await api.app.inject({ url: '/api/auth/session', headers: { cookie: localCookie } })).statusCode).toBe(200);
+
+    const tunnelLogin = await api.app.inject({
+      method: 'POST',
+      url: '/api/auth/login',
+      headers: { origin: 'https://demo-tunnel.trycloudflare.com', 'x-forwarded-proto': 'https' },
+      payload: { username: 'owner', password: initialPassword },
+    });
+    expect(tunnelLogin.statusCode).toBe(200);
+    const tunnelSetCookie = String(tunnelLogin.headers['set-cookie']);
+    expect(tunnelSetCookie).toMatch(/^__Host-greenhouse_session=/);
+    expect(tunnelSetCookie).toContain('; Secure');
+    const tunnelCookie = tunnelSetCookie.split(';')[0]!;
+    expect(
+      (await api.app.inject({
+        url: '/api/auth/session',
+        headers: { cookie: tunnelCookie, 'x-forwarded-proto': 'https' },
+      })).statusCode,
+    ).toBe(200);
+  });
+
+  it('validates ALLOWED_ORIGINS patterns in EnvSchema', () => {
+    const base = { NODE_ENV: 'development' as const, PUBLIC_ORIGIN: 'http://localhost:8080' };
+    const valid = EnvSchema.safeParse({
+      ...base,
+      ALLOWED_ORIGINS: 'https://*.trycloudflare.com, https://greenhouse.example.com, http://127.0.0.1:8080',
+    });
+    expect(valid.success).toBe(true);
+    if (valid.success) {
+      expect(valid.data.ALLOWED_ORIGINS).toEqual([
+        'https://*.trycloudflare.com',
+        'https://greenhouse.example.com',
+        'http://127.0.0.1:8080',
+      ]);
+    }
+    for (const bad of ['https://*.com', 'https://*', 'https://example.com/path', 'ftp://example.com']) {
+      expect(EnvSchema.safeParse({ ...base, ALLOWED_ORIGINS: bad }).success).toBe(false);
+    }
   });
 });

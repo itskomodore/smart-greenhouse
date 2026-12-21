@@ -10,7 +10,7 @@ import { hashPassword,verifyPassword } from '../services/password.service.js';
 const SESSION_SECONDS = 8 * 60 * 60;
 
 export function createAuth(options: AuthOptions) {
-  const { store, now, disconnect, log, cookieName, cookieFlags, hashToken, readToken, clearCookie,
+  const { store, now, disconnect, log, hashToken, readToken, setCookie, clearCookie,
     checkOrigin, unauthorized, invalid, notFound, checkLimits, activeSession, protect, session, authOperation } = createAuthContext(options);
 
   function register(app: FastifyInstance): void {
@@ -44,7 +44,7 @@ export function createAuth(options: AuthOptions) {
           await store.revokeSession(previous);
           disconnect({ tokenHash: previous });
         }
-        reply.header('Set-Cookie', `${cookieName}=${token}; Max-Age=${SESSION_SECONDS}; ${cookieFlags}`);
+        setCookie(req, reply, token, SESSION_SECONDS);
         return { user: authenticated.user };
       });
     };
@@ -58,7 +58,7 @@ export function createAuth(options: AuthOptions) {
           await store.revokeSession(tokenHash);
           disconnect({ tokenHash });
         }
-        clearCookie(reply);
+        clearCookie(req, reply);
         return { ok: true };
       });
     };
@@ -81,7 +81,7 @@ export function createAuth(options: AuthOptions) {
         const changed = await store.changePassword(actor.id, credentials.passwordHash, await hashPassword(new_password));
         if (!changed) return reply.code(409).send(errorBody('account_conflict', 'account changed; sign in again'));
         disconnect({ userId: actor.id });
-        clearCookie(reply);
+        clearCookie(req, reply);
         log.info({ user_id: actor.id }, 'password changed');
         return { ok: true };
       });

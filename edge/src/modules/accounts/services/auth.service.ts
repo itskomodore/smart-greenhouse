@@ -15,6 +15,7 @@ const tokenPattern = /^[A-Za-z0-9_-]{43}$/;
 export interface AuthOptions {
   store: AuthStore;
   publicOrigin: string;
+  allowedOrigins?: readonly string[];
   log: Logger;
   now: () => number;
   disconnect: (match: { userId: string } | { tokenHash: string }) => void;
@@ -28,30 +29,71 @@ function hashToken(token: string): string {
   return createHash('sha256').update(token, 'utf8').digest('hex');
 }
 
-export function createAuthContext({ store, publicOrigin, log, now, disconnect }: AuthOptions) {
-  const secure = new URL(publicOrigin).protocol === 'https:';
-  const cookieName = secure ? '__Host-greenhouse_session' : 'greenhouse_session';
-  const cookieFlags = `Path=/; HttpOnly; SameSite=Strict${secure ? '; Secure' : ''}`;
+export function matchesOriginPattern(origin: string, pattern: string): boolean {
+  if (pattern === origin) return true;
+  if (!pattern.startsWith('https://*.')) return false;
+  try {
+    const rest = pattern.slice('https://*.'.length);
+    const pUrl = new URL(`https://${rest}`);
+    const oUrl = new URL(origin);
+    if (oUrl.origin !== origin || oUrl.protocol !== 'https:' || oUrl.port !== pUrl.port) return false;
+    const suffix = `.${pUrl.hostname}`;
+    return oUrl.hostname.endsWith(suffix) && oUrl.hostname.length > suffix.length;
+  } catch {
+    return false;
+  }
+}
+
+export function createAuthContext({ store, publicOrigin, allowedOrigins, log, now, disconnect }: AuthOptions) {
+  const origins = [publicOrigin, ...(allowedOrigins ?? [])];
+  const defaultSecure = new URL(publicOrigin).protocol === 'https:';
+  const hasHttpOrigin = origins.some((o) => o.startsWith('http://'));
   const sessions = new WeakMap<FastifyRequest, AuthenticatedSession>();
   const ipLimits = new LruMap<TokenBucket>(512);
   const userLimits = new LruMap<TokenBucket>(512);
   const globalLimit = new TokenBucket(12, 3_000, now);
 
+  function isSecureRequest(req: FastifyRequest): boolean {
+    if (req.protocol === 'https') return true;
+    const origin = req.headers.origin;
+    if (typeof origin === 'string') {
+      if (origin.startsWith('https://')) return true;
+      if (origin.startsWith('http://')) return false;
+    }
+    return defaultSecure && !hasHttpOrigin;
+  }
+
+  function cookieFor(req: FastifyRequest): { name: string; flags: string } {
+    const secure = isSecureRequest(req);
+    return {
+      name: secure ? '__Host-greenhouse_session' : 'greenhouse_session',
+      flags: `Path=/; HttpOnly; SameSite=Strict${secure ? '; Secure' : ''}`,
+    };
+  }
+
   function readToken(req: FastifyRequest): string | null {
+    const { name } = cookieFor(req);
     const values = (req.headers.cookie ?? '').split(';')
       .map((part) => part.trim())
-      .filter((part) => part.startsWith(`${cookieName}=`));
+      .filter((part) => part.startsWith(`${name}=`));
     if (values.length !== 1) return null;
-    const token = values[0]!.slice(cookieName.length + 1);
+    const token = values[0]!.slice(name.length + 1);
     return tokenPattern.test(token) ? hashToken(token) : null;
   }
 
-  function clearCookie(reply: FastifyReply): void {
-    reply.header('Set-Cookie', `${cookieName}=; Max-Age=0; ${cookieFlags}`);
+  function setCookie(req: FastifyRequest, reply: FastifyReply, token: string, maxAgeS: number): void {
+    const { name, flags } = cookieFor(req);
+    reply.header('Set-Cookie', `${name}=${token}; Max-Age=${maxAgeS}; ${flags}`);
+  }
+
+  function clearCookie(req: FastifyRequest, reply: FastifyReply): void {
+    const { name, flags } = cookieFor(req);
+    reply.header('Set-Cookie', `${name}=; Max-Age=0; ${flags}`);
   }
 
   function checkOrigin(req: FastifyRequest, reply: FastifyReply): boolean {
-    if (req.headers.origin === publicOrigin) return true;
+    const origin = req.headers.origin;
+    if (typeof origin === 'string' && origins.some((p) => matchesOriginPattern(origin, p))) return true;
     reply.code(403).send(errorBody('invalid_origin', 'request origin is not allowed'));
     return false;
   }
@@ -130,5 +172,5 @@ export function createAuthContext({ store, publicOrigin, log, now, disconnect }:
     }
   }
 
-  return { store, now, disconnect, log, cookieName, cookieFlags, hashToken, readToken, clearCookie, checkOrigin, unauthorized, invalid, notFound, checkLimits, activeSession, protect, session, authOperation };
+  return { store, now, disconnect, log, cookieFor, hashToken, readToken, setCookie, clearCookie, checkOrigin, unauthorized, invalid, notFound, checkLimits, activeSession, protect, session, authOperation };
 }

@@ -210,6 +210,7 @@ async function main(): Promise<void> {
       bus,
       authStore,
       publicOrigin: cfg.PUBLIC_ORIGIN,
+      allowedOrigins: cfg.ALLOWED_ORIGINS,
       dashboardDir: resolve(process.cwd(), cfg.DASHBOARD_DIR),
       network: () => getNetworkInfo(cfg.COAP_PORT, cfg.THREAD_IFACE),
       irrigationAdvice: rainAdvisor ? () => rainAdvisor.read(Date.now()) : undefined,

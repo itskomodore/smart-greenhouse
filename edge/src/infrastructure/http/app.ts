@@ -56,6 +56,7 @@ export interface ApiOptions {
   bus: ApiBus;
   authStore: AuthStore;
   publicOrigin: string;
+  allowedOrigins?: readonly string[];
   /** Dashboard build directory (DASHBOARD_DIR). A missing directory is allowed. */
   dashboardDir: string;
   log?: Logger;
@@ -212,11 +213,12 @@ export async function createApi(opts: ApiOptions): Promise<Api> {
   const app: FastifyInstance = Fastify({
     loggerInstance: log as FastifyBaseLogger,
     bodyLimit: 4096,
-    trustProxy: opts.publicOrigin.startsWith('https:') ? ['127.0.0.1', '::1'] : false,
+    trustProxy: (opts.publicOrigin.startsWith('https:') || (opts.allowedOrigins ?? []).some((o) => o.startsWith('https:'))) ? ['127.0.0.1', '::1'] : false,
   });
   const auth = createAuth({
     store: opts.authStore,
     publicOrigin: opts.publicOrigin,
+    allowedOrigins: opts.allowedOrigins,
     log: log.child({ part: 'auth' }),
     now,
     disconnect: (match) => sse.disconnect(match),
