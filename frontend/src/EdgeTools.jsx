@@ -67,7 +67,7 @@ export function PlantProfilePanel({ canWrite, onSaved }) {
   const [open, setOpen] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
-  const [suggestion, setSuggestion] = useState("");
+  const [suggestion, setSuggestion] = useState(null);
   const [telemetry, setTelemetry] = useState(null);
 
   useEffect(() => {
@@ -88,7 +88,7 @@ export function PlantProfilePanel({ canWrite, onSaved }) {
       setOptions(data);
       setCustom({ ...data.current });
       setChoice("current");
-      setSuggestion("");
+      setSuggestion(null);
       setTelemetry(null);
       setOpen(true);
     } catch (err) {
@@ -110,7 +110,7 @@ export function PlantProfilePanel({ canWrite, onSaved }) {
       });
       setCustom((prev) => (prev ? { ...prev, ...result.suggested_patch } : prev));
       setTelemetry(result.telemetry_summary ?? null);
-      setSuggestion([result.reason, ...(result.missing_information ?? [])].filter(Boolean).join(" · "));
+      setSuggestion({ reason: result.reason, missing: result.missing_information ?? [], patch: result.suggested_patch });
     } catch (err) {
       setError(err.message || "Suggestion failed");
     } finally {
@@ -287,7 +287,35 @@ export function PlantProfilePanel({ canWrite, onSaved }) {
                     )}
                   </div>
                 )}
-                {suggestion && <p className="edge-status">{suggestion}</p>}
+                {suggestion && (
+                  <div className="ai-result" aria-live="polite">
+                    <section aria-label="Explanation">
+                      <h4>Explanation</h4>
+                      {suggestion.reason.split(/\n+|(?<=[.!?])\s+(?=[A-ZÀ-Ỹ])/u).filter(Boolean).map((sentence, index) => (
+                        <p key={index}>{sentence}</p>
+                      ))}
+                    </section>
+                    <section aria-label="Conclusion">
+                      <h4>Conclusion</h4>
+                      {Object.keys(suggestion.patch).length ? (
+                        <>
+                          <p>The AI suggested the following values. Review and edit them before confirming:</p>
+                          <ul>
+                            {PLANT_FIELDS.filter(([key]) => Object.hasOwn(suggestion.patch, key)).map(([key, label]) => (
+                              <li key={key}>{label}: {suggestion.patch[key]}</li>
+                            ))}
+                          </ul>
+                        </>
+                      ) : <p>The AI did not suggest changes to the current settings.</p>}
+                    </section>
+                    {suggestion.missing.length > 0 && (
+                      <section aria-label="Information needed">
+                        <h4>Information needed</h4>
+                        <ul>{suggestion.missing.map((item, index) => <li key={index}>{item}</li>)}</ul>
+                      </section>
+                    )}
+                  </div>
+                )}
               </>
             )}
             <div className="edge-actions">
