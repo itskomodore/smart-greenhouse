@@ -43,22 +43,18 @@ export function plantViews({ garden, latest, status, settings }) {
   if (live && (!devices.get(live.node_id)?.reading || devices.get(live.node_id).reading.ts <= live.ts)) {
     devices.set(live.node_id, { uid: live.node_id, reading: live });
   }
-  const sensors = [...devices.keys()].map((uid) => ({ name: uid, device_uid: uid, location: "Sensor node" }));
-  return sensors.map((p) => {
-    const r = devices.get(p.device_uid)?.reading;
-    const age = r && status ? (Date.parse(status.now) - Date.parse(r.ts)) / 1000 : null;
-    const stale = !settings || age == null || age > settings.stale_timeout_s;
-    const label = !p.device_uid
-      ? "No sensor"
-      : !r
-        ? "Awaiting data"
-        : stale
-          ? "Stale reading"
-          : r.soil_pct == null
-            ? "Soil unavailable"
-            : r.soil_pct < settings.low_threshold
-              ? "Below shared threshold"
-              : "";
-    return { ...p, key: p.id ? "plant-" + p.id : "node-" + p.device_uid, reading: r, label, stale };
+  return [...devices.keys()].map((uid) => {
+    const r = devices.get(uid)?.reading;
+    const stale = status?.nodes?.[uid]?.stale;
+    const label = !r
+      ? "Awaiting data"
+      : stale
+        ? "Stale reading"
+        : r.soil_pct == null
+          ? "Soil unavailable"
+          : settings && status && r.soil_pct < settings.low_threshold
+            ? "Below shared threshold"
+            : "";
+    return { name: uid, device_uid: uid, key: "node-" + uid, reading: r, label, stale };
   });
 }

@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { Activity, Bell, Clock, ChartSpline } from "lucide-react";
+import { SymbolIcon } from "./Symbol";
 import { api, time } from "./edge";
 
 const metrics = {
@@ -9,105 +9,69 @@ const metrics = {
   light_pct: ["Light", "%"],
 };
 
-export function Summary({ status, navigate }) {
-  const nodes = Object.values(status?.nodes ?? {});
+export function Summary({ status, settings, navigate }) {
+  if (!status) return null;
+  const state = status.pump.state;
+  const stale = Object.values(status.nodes).filter((n) => n.stale).length;
+  const warnings = status.alarms.filter((a) => a.severity === "warn").length;
   const cards = [
     [
-      Activity,
-      "Fresh sensors",
-      status ? nodes.filter((n) => !n.stale).length + " / " + nodes.length : "—",
-      "devices",
+      "Shared pump",
+      state === "unknown" ? "Unknown" : state === "on" ? "On" : "Off",
+      "water_pump",
+      state === "unknown" ? "Awaiting confirmation" : status.auto_enabled ? "Automatic mode" : "Manual mode",
+      "Check pump",
+      "watering",
     ],
-    [Clock, "Pump today", status ? status.daily_runtime_s + " s" : "—", "watering"],
-    [Bell, "Active alerts", status?.alarms.length ?? "—", "alerts"],
-    [ChartSpline, "Analytics", "Trends ↗", "analytics"],
+    [
+      "Pump today",
+      status.daily_runtime_s + " s",
+      "schedule",
+      settings ? "Daily limit · " + settings.daily_max_s + " s" : "Daily runtime",
+      state === "on" ? "Running" : state === "off" ? "Idle" : "History",
+      "watering",
+    ],
+    [
+      "Active alerts",
+      status.alarms.length,
+      "notifications_active",
+      stale +
+        " stale node" +
+        (stale === 1 ? "" : "s") +
+        " · " +
+        warnings +
+        " warning" +
+        (warnings === 1 ? "" : "s"),
+      "View alerts",
+      "alerts",
+    ],
   ];
   return (
-    <div className="overview-grid">
-      {cards.map(([Icon, label, value, page]) => (
-        <button key={page} onClick={() => navigate(page)}>
-          <Icon size={17} />
-          {label}
-          <strong>{value}</strong>
-        </button>
+    <section className="overview-grid" aria-label="System summary">
+      {cards.map(([label, value, icon, description, action, page]) => (
+        <article className="panel kpi" key={label}>
+          <header className="pair">
+            <div>
+              <h2>{label}</h2>
+              <strong>{value}</strong>
+            </div>
+            <span className="icon-box">
+              <SymbolIcon name={icon} size={22} />
+            </span>
+          </header>
+          <footer className="pair">
+            <span>{description}</span>
+            <button onClick={() => navigate(page)}>{action}</button>
+          </footer>
+        </article>
       ))}
-    </div>
-  );
-}
-
-export function Health({ status }) {
-  const [sync, setSync] = useState(null);
-  useEffect(() => {
-    let active = true;
-    const update = () =>
-      api("/sync-health")
-        .catch(() => null)
-        .then((s) => {
-          if (active) setSync(s);
-        });
-    update();
-    const timer = setInterval(update, 10000);
-    return () => {
-      active = false;
-      clearInterval(timer);
-    };
-  }, []);
-  const net = status?.network;
-  const rows = [
-    [
-      "Edge uptime",
-      status && Math.floor(status.uptime_s / 3600) + "h " + Math.floor((status.uptime_s / 60) % 60) + "m",
-    ],
-    ["Database", status && (status.db ? "Online" : "Buffering")],
-    ["CoAP port", net?.coap_port],
-    ["Thread interface", net && (net.thread_iface_present ? "Present" : "Absent")],
-    [
-      "Cloud sync",
-      status &&
-        sync &&
-        (!sync.enabled ? "Disabled" : sync.failed ? "Retrying" : sync.last_ack ? "Acknowledged" : "Waiting"),
-    ],
-    ["Pending events", status && sync?.pending],
-    ["Last Cloud ACK since startup", status && sync?.last_ack && time(sync.last_ack)],
-    ["Active alerts", status?.alarms.length],
-  ];
-  return (
-    <div className="health-grid">
-      {rows.map(([label, value]) => (
-        <div key={label}>
-          {label}
-          <strong>{value ?? "—"}</strong>
-        </div>
-      ))}
-    </div>
-  );
-}
-
-export function Analytics({ plants, settings }) {
-  const nodes = plants.filter((p) => p.device_uid);
-  const [id, select] = useState("");
-  const chosen = nodes.find((p) => p.device_uid === id) ?? nodes[0];
-  if (!chosen) return <p>Waiting for a sensor to report.</p>;
-  return (
-    <>
-      <label className="node-picker">
-        Sensor
-        <select value={chosen.device_uid} onChange={(e) => select(e.target.value)}>
-          {nodes.map((p) => (
-            <option key={p.key} value={p.device_uid}>
-              {p.name === p.device_uid ? p.name : p.name + " · " + p.device_uid}
-            </option>
-          ))}
-        </select>
-      </label>
-      <Chart uid={chosen.device_uid} settings={settings} timestamp={chosen.reading?.ts} />
-    </>
+    </section>
   );
 }
 
 export function Chart({ uid, settings, timestamp }) {
   const [hours, setHours] = useState(24);
-  const [metric, setMetric] = useState("soil_pct");
+  const [preferredMetric, setMetric] = useState("soil_pct");
   const [result, setResult] = useState(null);
   useEffect(() => {
     const controller = new AbortController();
@@ -125,7 +89,9 @@ export function Chart({ uid, settings, timestamp }) {
     };
   }, [uid, hours, timestamp]);
   const data = result?.uid === uid && result.hours === hours ? result : null;
-  const [label, unit] = metrics[metric];
+  const available = Object.keys(metrics).filter((key) => data?.readings?.some((r) => r[key] != null));
+  const metric = available.includes(preferredMetric) ? preferredMetric : available[0];
+  const [label, unit] = metrics[metric] ?? ["History", ""];
   const values = (data?.readings ?? []).map((r) => r[metric]).filter((v) => v != null);
   const low = metric === "t" && values.length ? Math.floor(Math.min(...values)) - 1 : 0;
   const high = metric === "t" && values.length ? Math.ceil(Math.max(...values)) + 1 : 100;
@@ -151,7 +117,7 @@ export function Chart({ uid, settings, timestamp }) {
   return (
     <section className="panel trend-panel">
       <div className="section-title">
-        <h2>{label}</h2>
+        <h2>{available.length === 1 ? label : "History"}</h2>
         <div className="range-picker">
           {[6, 24, 168].map((h) => (
             <button
@@ -165,30 +131,23 @@ export function Chart({ uid, settings, timestamp }) {
           ))}
         </div>
       </div>
-      <div className="metric-switch">
-        {Object.entries(metrics).map(([id, [name]]) => (
-          <button key={id} aria-pressed={metric === id} onClick={() => setMetric(id)}>
-            {name}
-          </button>
-        ))}
-      </div>
+      {available.length > 1 && (
+        <div className="metric-switch">
+          {available.map((id) => (
+            <button key={id} aria-pressed={metric === id} onClick={() => setMetric(id)}>
+              {metrics[id][0]}
+            </button>
+          ))}
+        </div>
+      )}
       {!data ? (
         <p>Loading history…</p>
       ) : data.error ? (
         <p role="alert">History unavailable. Retrying automatically.</p>
       ) : (
         <>
-          {values.length > 0 ? (
-            <p>
-              Interval averages · Low {Math.min(...values).toFixed(1)}
-              {unit} · Mean {(values.reduce((a, b) => a + b, 0) / values.length).toFixed(1)}
-              {unit} · High {Math.max(...values).toFixed(1)}
-              {unit}
-            </p>
-          ) : (
-            <p>No measurements for this period.</p>
-          )}
-          {(values.length > 0 || runs.length > 0) && (
+          {!values.length && <p>No measurements for this period.</p>}
+          {values.length > 0 && (
             <>
               <div className="trend-plot">
                 <div className="trend-labels">
@@ -251,11 +210,8 @@ export function Chart({ uid, settings, timestamp }) {
               </div>
             </>
           )}
-          <p className="run-key">
-            ● Shared pump sessions · {count}
-            {runs.length > 0 ? " · Latest interval " + time(runs.at(-1).ts) : ""}
-          </p>
-          {metric === "soil_pct" && settings && (
+          {runs.length > 0 && <p className="run-key">● Shared pump sessions · {count}</p>}
+          {values.length > 0 && metric === "soil_pct" && settings && (
             <p>
               Controller thresholds · {settings.low_threshold}–{settings.high_threshold}%
             </p>

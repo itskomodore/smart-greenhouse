@@ -1,3 +1,4 @@
+import { SymbolIcon } from "./Symbol";
 import { useEffect, useRef, useState } from "react";
 import { Droplets } from "lucide-react";
 import { api, time } from "./edge";
@@ -31,8 +32,8 @@ function RuleEditor({ settings, close, refresh }) {
     <form className="rule-editor" onSubmit={save}>
       <p>These limits apply to the shared pump across all sensor nodes.</p>
       <label>
-        <input name="auto_enabled" type="checkbox" defaultChecked={settings.auto_enabled} /> Enable
-        automatic watering
+        <input name="auto_enabled" type="checkbox" defaultChecked={settings.auto_enabled} /> Enable automatic
+        watering
       </label>
       {[
         ["low_threshold", "Start below (%)", 0, 100],
@@ -166,20 +167,28 @@ export function Watering({ data, user, refresh, offline }) {
   return (
     <>
       <section className="watering-hero">
-        <div className="watering-top">
-          <span className="watering-pill">MAIN PUMP</span>
-          <span className="eyebrow">AUTO · {status ? (status.auto_enabled ? "ON" : "OFF") : "—"}</span>
-        </div>
-        <div className="watering-focus">
+        <div className="pump-heading">
           <div>
-            <h2>{state.toUpperCase()}</h2>
-            <p>
-              {state === "unknown"
-                ? "Pump state is unconfirmed."
-                : "State since " + time(status.pump.since)}
-            </p>
+            <div className="watering-top">
+              <span className="watering-pill">Main pump</span>
+              {status && !offline && (
+                <span className="eyebrow">AUTO · {status.auto_enabled ? "ON" : "OFF"}</span>
+              )}
+            </div>
+            <div className="watering-focus">
+              <div>
+                <h2>{state === "unknown" ? "Unknown" : state === "on" ? "On" : "Off"}</h2>
+                <p>
+                  {state === "unknown"
+                    ? "Pump state is unconfirmed. Verify actuator connectivity before starting a cycle."
+                    : status?.pump.since && "State since " + time(status.pump.since)}
+                </p>
+              </div>
+            </div>
           </div>
-          <Droplets size={46} />
+          <span className="icon-box">
+            <SymbolIcon name="water_pump" size={34} />
+          </span>
         </div>
         {canWrite ? (
           <div className="pump-actions">
@@ -194,9 +203,11 @@ export function Watering({ data, user, refresh, offline }) {
               />
             </label>
             <button disabled={blocked} onClick={() => send("on")}>
+              <SymbolIcon name="play_arrow" />
               {busy === "on" ? "Starting…" : "Start watering"}
             </button>
             <button disabled={busy === "off"} onClick={() => send("off")}>
+              <SymbolIcon name="stop" />
               {busy === "off" ? "Stopping…" : "Stop pump"}
             </button>
           </div>
@@ -207,7 +218,8 @@ export function Watering({ data, user, refresh, offline }) {
         <p role="status">
           {command && (
             <>
-              Command · {command.type?.replace("_", " ")} ·{" "}
+              <SymbolIcon name={command.state === "failed" ? "warning" : "water_pump"} /> Command ·{" "}
+              {command.type?.replace("_", " ")} ·{" "}
               {pending(command)
                 ? "Awaiting confirmation"
                 : command.state === "acked"
@@ -219,27 +231,53 @@ export function Watering({ data, user, refresh, offline }) {
         {error && <p role="alert">{error}</p>}
       </section>
       <div className="panel rules">
-        <strong>Controller limits</strong>
-        <p>One set of rules controls the shared pump. The controller evaluates accepted sensor readings; a plant card does not have its own watering schedule or settings.</p>
-        {settings && (
-          <p>
-            Start below {settings.low_threshold}% · Stop at {settings.high_threshold}% · Maximum {max} s per
-            run · Rest {settings.min_interval_s} s
-          </p>
-        )}
-        <p>
-          Runtime today · {status?.daily_runtime_s ?? "—"} / {settings?.daily_max_s ?? "—"} s
-        </p>
-        {user.role === "admin" &&
-          settings &&
-          !offline &&
-          (editing ? (
-            <RuleEditor settings={settings} refresh={refresh} close={() => setEditing(false)} />
-          ) : (
-            <button className="text-button" onClick={() => setEditing(true)}>
+        <div className="limits-heading">
+          <div>
+            <h2>Controller limits</h2>
+            <p>One set of rules controls the shared pump across all sensor nodes.</p>
+          </div>
+          {user.role === "admin" && settings && !offline && !editing && (
+            <button className="secondary-button" onClick={() => setEditing(true)}>
+              <SymbolIcon name="tune" />
               Edit watering rules
             </button>
-          ))}
+          )}
+        </div>
+        {settings && (
+          <>
+            <div className="limit-grid">
+              {[
+                ["Start below", settings.low_threshold + "%"],
+                ["Stop at", settings.high_threshold + "%"],
+                ["Max per run", max + " s"],
+                ["Rest interval", settings.min_interval_s + " s"],
+              ].map(([name, value]) => (
+                <div className="tile" key={name}>
+                  <span>{name}</span>
+                  <strong>{value}</strong>
+                </div>
+              ))}
+            </div>
+            {status && (
+              <div className="quota">
+                <div className="pair">
+                  <strong>Runtime today</strong>
+                  <span>
+                    {status.daily_runtime_s} / {settings.daily_max_s} s
+                  </span>
+                </div>
+                <progress
+                  value={status.daily_runtime_s}
+                  max={settings.daily_max_s}
+                  aria-label="Daily pump runtime"
+                />
+              </div>
+            )}
+            {editing && !offline && user.role === "admin" && (
+              <RuleEditor settings={settings} refresh={refresh} close={() => setEditing(false)} />
+            )}
+          </>
+        )}
       </div>
       <IrrigationAdvice />
       <History events={events?.events} />

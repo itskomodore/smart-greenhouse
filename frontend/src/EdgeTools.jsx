@@ -1,19 +1,9 @@
+import { SymbolIcon } from "./Symbol";
 import { useEffect, useState } from "react";
-import { CloudRain, Copy, Droplets, Radio, Sparkles, Sprout, UserRound } from "lucide-react";
+import { CloudRain, Sparkles, UserRound } from "lucide-react";
 import { api, time } from "./edge";
 
 const ROLES = ["viewer", "operator", "admin"];
-const MAX_CAPTURE_AGE_S = 60;
-const REFUSAL_TEXT = {
-  stale_reading: "The latest reading is too old. Wait for a fresh sample.",
-  dry_equals_wet: "Dry and wet values would be identical. Recalibrate with a clear difference.",
-};
-const KIND_LABEL = {
-  ula: "Thread / OMR",
-  global: "global",
-  "link-local": "link-local (not routable)",
-  ipv4: "LAN",
-};
 const PLANT_FIELDS = [
   ["low_threshold", "Start threshold (%)"],
   ["high_threshold", "Stop threshold (%)"],
@@ -23,38 +13,8 @@ const PLANT_FIELDS = [
 ];
 const EMPTY_PROFILE = { name: "", growth_stage: "", soil_type: "", notes: "" };
 
-function fmtAge(ageS) {
-  if (ageS == null) return "No reading yet";
-  if (ageS < 60) return Math.round(ageS) + " s ago";
-  if (ageS < 3600) return Math.floor(ageS / 60) + " min ago";
-  return Math.floor(ageS / 3600) + " h ago";
-}
-
-async function copyText(text) {
-  try {
-    await navigator.clipboard.writeText(text);
-    return true;
-  } catch {
-    try {
-      const ta = document.createElement("textarea");
-      ta.value = text;
-      ta.setAttribute("readonly", "");
-      ta.style.position = "fixed";
-      ta.style.opacity = "0";
-      document.body.appendChild(ta);
-      ta.select();
-      const ok = document.execCommand("copy");
-      document.body.removeChild(ta);
-      return ok;
-    } catch {
-      return false;
-    }
-  }
-}
-
 export function IrrigationAdvice() {
   const [advice, setAdvice] = useState(null);
-  const [state, setState] = useState("loading");
 
   useEffect(() => {
     let active = true;
@@ -63,10 +23,8 @@ export function IrrigationAdvice() {
         const next = await api("/irrigation/advice");
         if (!active) return;
         setAdvice(next);
-        setState("online");
-      } catch (err) {
-        if (!active) return;
-        setState(err.status === 404 ? "unsupported" : "offline");
+      } catch {
+        if (active) setAdvice(null);
       }
     };
     void refresh();
@@ -77,7 +35,8 @@ export function IrrigationAdvice() {
     };
   }, []);
 
-  const recommendation = advice?.recommendation === "defer" ? "Defer irrigation" : "Use threshold rules";
+  if (!advice || advice.mode === "disabled") return null;
+  const recommendation = advice.recommendation === "defer" ? "Defer irrigation" : "Use threshold rules";
   return (
     <section className="panel" aria-label="Irrigation advice">
       <div className="section-title">
@@ -86,42 +45,22 @@ export function IrrigationAdvice() {
         </h2>
         {advice?.mode && <span className="edge-badge">{advice.mode}</span>}
       </div>
-      {advice ? (
-        <>
-          <p>
-            <strong>{recommendation}</strong> · {advice.reason}
-          </p>
-          {advice.recommendation === "defer" && advice.defer_until && (
-            <p>Defer until {time(advice.defer_until)}</p>
-          )}
-          <small>
-            {advice.mode === "enabled"
-              ? "Applied to automatic irrigation"
-              : advice.mode === "observe"
-                ? "Automatic irrigation uses threshold rules"
-                : "Weather advice disabled"}
-            {" · Forecast: "}
-            {advice.forecast_status}
-            {advice.forecast_fetched_at ? " · fetched " + time(advice.forecast_fetched_at) : ""}
-            {advice.evaluated_at ? " · evaluated " + time(advice.evaluated_at) : ""}
-          </small>
-        </>
-      ) : (
-        <p>
-          {state === "unsupported"
-            ? "This backend does not provide irrigation advice."
-            : state === "loading"
-              ? "Loading irrigation advice…"
-              : "Irrigation advice unavailable on this device."}
-        </p>
+
+      <p>
+        <strong>{recommendation}</strong> · {advice.reason}
+      </p>
+      {advice.recommendation === "defer" && advice.defer_until && (
+        <p>Defer until {time(advice.defer_until)}</p>
       )}
+      {advice.mode === "observe" && <small>Advisory only · watering follows thresholds.</small>}
     </section>
   );
 }
 
 export function PlantProfilePanel({ canWrite, onSaved }) {
+  const [editing, setEditing] = useState(false);
   const [profile, setProfile] = useState(EMPTY_PROFILE);
-  const [saved, setSaved] = useState(null);
+  const [saved, setSaved] = useState();
   const [options, setOptions] = useState(null);
   const [custom, setCustom] = useState(null);
   const [choice, setChoice] = useState("current");
@@ -191,6 +130,7 @@ export function PlantProfilePanel({ canWrite, onSaved }) {
           : { ...base, config_choice: choice };
       const result = await api("/plant-profile", { method: "PUT", body });
       setSaved(result.profile);
+      setEditing(false);
       setOpen(false);
       await onSaved?.();
     } catch (err) {
@@ -204,24 +144,33 @@ export function PlantProfilePanel({ canWrite, onSaved }) {
 
   return (
     <section className="panel" aria-label="Plant profile">
-      <div className="section-title">
-        <h2>
-          <Sprout size={18} /> Current plant
-        </h2>
+      <div className="profile-banner">
+        <span className="icon-box">
+          <SymbolIcon name="eco" size={26} />
+        </span>
+        <div>
+          <div className="profile-heading">
+            <h2>Current plant</h2>
+            {saved !== undefined && <span className="badge">{saved?.name || "No profile assigned"}</span>}
+          </div>
+          <p>
+            {[saved?.growth_stage, saved?.soil_type, saved?.notes].filter(Boolean).join(" · ") ||
+              "One profile controls the shared pump. Set the plant profile to configure watering thresholds."}
+          </p>
+        </div>
+        {canWrite && !editing && (
+          <button className="primary-button" onClick={() => setEditing(true)}>
+            {!saved && <SymbolIcon name="add" />}
+            {saved ? "Edit profile" : "Add profile"}
+          </button>
+        )}
       </div>
-      <p className="edge-note">One plant profile and one watering configuration are active at a time. Change the profile below and choose how to configure watering.</p>
-      {saved ? (
-        <dl>
-          <dt>Plant name</dt><dd>{saved.name}</dd>
-          <dt>Growth stage</dt><dd>{saved.growth_stage || "Not provided"}</dd>
-          <dt>Soil type</dt><dd>{saved.soil_type || "Not provided"}</dd>
-          <dt>Notes</dt><dd>{saved.notes || "Not provided"}</dd>
-        </dl>
-      ) : (
-        <p>No plant profile yet. Current settings remain active.</p>
+      {error && !open && (
+        <p className="edge-error" role="alert">
+          {error}
+        </p>
       )}
-      {error && <p className="edge-error" role="alert">{error}</p>}
-      {canWrite && (
+      {canWrite && editing && (
         <form className="edge-form" onSubmit={showOptions}>
           <div className="edge-form-grid">
             {[
@@ -245,215 +194,122 @@ export function PlantProfilePanel({ canWrite, onSaved }) {
             <button className="primary-button" type="submit" disabled={busy}>
               Confirm plant change
             </button>
-          </div>
-        </form>
-      )}
-      {open && options && selected && (
-        <div className="modal-backdrop"><div className="modal edge-form" role="dialog" aria-modal="true" aria-label="Select plant configuration">
-          <h3 className="edge-subtitle">Select shared watering configuration</h3>
-          <p className="edge-note">Confirming applies the selected settings to the shared pump. AI suggestions are editable and must be confirmed.</p>
-          <div className="pill-tabs" role="group" aria-label="Configuration source">
-            {["current", "default", "custom"].map((value) => (
-              <button
-                key={value}
-                type="button"
-                aria-pressed={choice === value}
-                disabled={busy}
-                onClick={() => setChoice(value)}
-              >
-                {value}
-              </button>
-            ))}
-          </div>
-          <div className="edge-form-grid">
-            {PLANT_FIELDS.map(([key, label]) => (
-              <label className="edge-field" key={key}>
-                {label}
-                <input
-                  type="number"
-                  step={key.includes("threshold") ? "any" : 1}
-                  value={selected[key]}
-                  readOnly={choice !== "custom"}
-                  onChange={(e) => {
-                    const value = e.target.valueAsNumber;
-                    setCustom((prev) => (prev ? { ...prev, [key]: value } : prev));
-                  }}
-                />
-              </label>
-            ))}
-          </div>
-          {choice === "custom" && (
-            <>
-              <div className="edge-actions">
-                <button className="secondary-button" type="button" disabled={busy} onClick={() => void suggest()}>
-                  <Sparkles size={15} /> {busy ? "Thinking…" : "Suggest with AI"}
-                </button>
-              </div>
-              {telemetry && (
-                <div className="telemetry-chips" aria-label="Telemetry used for suggestion">
-                  <span className="edge-badge">
-                    {telemetry.sample_count} readings ({telemetry.span_hours}h)
-                  </span>
-                  {telemetry.soil_dynamics?.dry_down_pct_per_hour != null && (
-                    <span className="edge-badge">Dry-down {telemetry.soil_dynamics.dry_down_pct_per_hour}%/h</span>
-                  )}
-                  {telemetry.soil_dynamics?.rebound_per_10s_avg != null && (
-                    <span className="edge-badge">Rebound +{telemetry.soil_dynamics.rebound_per_10s_avg}% / 10s</span>
-                  )}
-                  <span className="edge-badge">{telemetry.watering?.total_runs ?? 0} runs</span>
-                  {telemetry.soil_dynamics?.runs_without_response > 0 && (
-                    <span className="edge-badge warn">
-                      {telemetry.soil_dynamics.runs_without_response} runs with no soil response
-                    </span>
-                  )}
-                </div>
-              )}
-              {suggestion && <p className="edge-status">{suggestion}</p>}
-            </>
-          )}
-          <div className="edge-actions">
-            <button className="primary-button" type="button" disabled={busy} onClick={() => void save()}>
-              Confirm
-            </button>
-            <button className="secondary-button" type="button" disabled={busy} onClick={() => setOpen(false)}>
+            <button
+              type="button"
+              className="text-button"
+              disabled={busy}
+              onClick={() => {
+                setProfile(saved ?? EMPTY_PROFILE);
+                setEditing(false);
+                setOpen(false);
+                setError("");
+              }}
+            >
               Cancel
             </button>
           </div>
-          {error && <p className="edge-error" role="alert">{error}</p>}
-        </div></div>
+        </form>
       )}
-    </section>
-  );
-}
-
-export function SoilCalibration({ latest, settings, status, canWrite, onCalibrated }) {
-  const [busy, setBusy] = useState(null);
-  const [result, setResult] = useState(null);
-
-  const serverMs = status?.now ? Date.parse(status.now) : Date.now();
-  const ageS = latest?.ts ? Math.max(0, (serverMs - Date.parse(latest.ts)) / 1000) : null;
-  const fresh = latest?.soil_raw != null && ageS !== null && ageS < MAX_CAPTURE_AGE_S;
-
-  async function capture(which) {
-    setBusy(which);
-    setResult(null);
-    try {
-      const r = await api("/calibrate/" + which, { method: "POST", body: {} });
-      await onCalibrated?.();
-      setResult({
-        kind: "ok",
-        text: `Captured raw ${r.captured_raw} as ${which.toUpperCase()}. Dry ${r.soil_dry_raw}, wet ${r.soil_wet_raw}.`,
-      });
-    } catch (err) {
-      let text = err.message || "Capture failed";
-      if (err.status === 409) text = `Refused (${err.code}): ${REFUSAL_TEXT[err.code] ?? err.message}`;
-      setResult({ kind: "error", text });
-    } finally {
-      setBusy(null);
-    }
-  }
-
-  return (
-    <section className="panel" aria-label="Soil calibration">
-      <div className="section-title">
-        <h2>
-          <Droplets size={18} /> Soil calibration
-        </h2>
-      </div>
-      <p>
-        Hold the probe in dry air and capture DRY, then submerge the probe in water (not the electronics) and capture
-        WET. Samples must be less than {MAX_CAPTURE_AGE_S} s old.
-      </p>
-      <div className="reading-row">
-        <div>
-          <strong>Current raw soil: {latest?.soil_raw ?? "—"}</strong>
-          <small>
-            {fmtAge(ageS)}
-            {ageS !== null && !fresh ? (latest?.soil_raw == null ? " · soil unavailable" : " · too old to capture") : ""}
-            {latest?.soil_pct != null ? ` · ${Math.round(latest.soil_pct)}%` : ""}
-          </small>
+      {canWrite && open && options && selected && (
+        <div className="modal-backdrop">
+          <div
+            className="modal edge-form"
+            role="dialog"
+            aria-modal="true"
+            aria-label="Select plant configuration"
+          >
+            <h3 className="edge-subtitle">Select shared watering configuration</h3>
+            <p className="edge-note">
+              Confirm to apply these settings to the shared pump. You can edit AI suggestions first.
+            </p>
+            <div className="pill-tabs" role="group" aria-label="Configuration source">
+              {["current", "default", "custom"].map((value) => (
+                <button
+                  key={value}
+                  type="button"
+                  aria-pressed={choice === value}
+                  disabled={busy}
+                  onClick={() => setChoice(value)}
+                >
+                  {value}
+                </button>
+              ))}
+            </div>
+            <div className="edge-form-grid">
+              {PLANT_FIELDS.map(([key, label]) => (
+                <label className="edge-field" key={key}>
+                  {label}
+                  <input
+                    type="number"
+                    step={key.includes("threshold") ? "any" : 1}
+                    value={selected[key]}
+                    readOnly={choice !== "custom"}
+                    onChange={(e) => {
+                      const value = e.target.valueAsNumber;
+                      setCustom((prev) => (prev ? { ...prev, [key]: value } : prev));
+                    }}
+                  />
+                </label>
+              ))}
+            </div>
+            {choice === "custom" && (
+              <>
+                <div className="edge-actions">
+                  <button
+                    className="secondary-button"
+                    type="button"
+                    disabled={busy}
+                    onClick={() => void suggest()}
+                  >
+                    <Sparkles size={15} /> {busy ? "Thinking…" : "Suggest with AI"}
+                  </button>
+                </div>
+                {telemetry && (
+                  <div className="telemetry-chips" aria-label="Telemetry used for suggestion">
+                    <span className="edge-badge">
+                      {telemetry.sample_count} readings ({telemetry.span_hours}h)
+                    </span>
+                    {telemetry.soil_dynamics?.dry_down_pct_per_hour != null && (
+                      <span className="edge-badge">
+                        Dry-down {telemetry.soil_dynamics.dry_down_pct_per_hour}%/h
+                      </span>
+                    )}
+                    {telemetry.soil_dynamics?.rebound_per_10s_avg != null && (
+                      <span className="edge-badge">
+                        Rebound +{telemetry.soil_dynamics.rebound_per_10s_avg}% / 10s
+                      </span>
+                    )}
+                    <span className="edge-badge">{telemetry.watering?.total_runs ?? 0} runs</span>
+                    {telemetry.soil_dynamics?.runs_without_response > 0 && (
+                      <span className="edge-badge warn">
+                        {telemetry.soil_dynamics.runs_without_response} runs with no soil response
+                      </span>
+                    )}
+                  </div>
+                )}
+                {suggestion && <p className="edge-status">{suggestion}</p>}
+              </>
+            )}
+            <div className="edge-actions">
+              <button className="primary-button" type="button" disabled={busy} onClick={() => void save()}>
+                Confirm
+              </button>
+              <button
+                className="secondary-button"
+                type="button"
+                disabled={busy}
+                onClick={() => setOpen(false)}
+              >
+                Cancel
+              </button>
+            </div>
+            {error && (
+              <p className="edge-error" role="alert">
+                {error}
+              </p>
+            )}
+          </div>
         </div>
-        <div>
-          <strong>
-            DRY {settings?.soil_dry_raw ?? "—"} · WET {settings?.soil_wet_raw ?? "—"}
-          </strong>
-        </div>
-      </div>
-      <div className="edge-actions spaced">
-        <button
-          type="button"
-          className="primary-button"
-          disabled={!canWrite || !fresh || busy !== null}
-          onClick={() => void capture("dry")}
-        >
-          {busy === "dry" ? "Capturing…" : "Capture DRY"}
-        </button>
-        <button
-          type="button"
-          className="primary-button"
-          disabled={!canWrite || !fresh || busy !== null}
-          onClick={() => void capture("wet")}
-        >
-          {busy === "wet" ? "Capturing…" : "Capture WET"}
-        </button>
-      </div>
-      {!canWrite && <small className="edge-note">Only admins can capture calibration values while Edge is online.</small>}
-      {result && (
-        <p className={result.kind === "ok" ? "edge-status" : "edge-error"} role={result.kind === "ok" ? "status" : "alert"}>
-          {result.text}
-        </p>
-      )}
-    </section>
-  );
-}
-
-function NetworkRow({ addr }) {
-  const [copied, setCopied] = useState("idle");
-  async function onCopy() {
-    setCopied((await copyText(addr.address)) ? "ok" : "fail");
-    setTimeout(() => setCopied("idle"), 1500);
-  }
-  return (
-    <div className="reading-row">
-      <Radio size={16} />
-      <div>
-        <strong>{KIND_LABEL[addr.kind] ?? addr.kind}</strong>
-        <small title={addr.coap_url}>{addr.address}</small>
-      </div>
-      <button type="button" className="secondary-button compact" onClick={onCopy} aria-label={`Copy ${addr.address}`}>
-        <Copy size={14} /> {copied === "ok" ? "Copied" : copied === "fail" ? "Select & copy" : "Copy"}
-      </button>
-    </div>
-  );
-}
-
-export function NetworkCard({ network }) {
-  if (!network) return null;
-  return (
-    <section className="panel" aria-label="Network addresses">
-      <div className="section-title">
-        <h2>Sensor target</h2>
-      </div>
-      <p>
-        Use the Pi mesh-local EID from <code>sudo ot-ctl ipaddr mleid</code> and UDP port{" "}
-        <strong>{network.coap_port}</strong> (<code>POST /sensor</code>).
-      </p>
-      {network.error ? (
-        <p>Could not read network interfaces: {network.error}</p>
-      ) : network.thread_iface_present ? (
-        (network.thread ?? []).map((a) => <NetworkRow key={a.address} addr={a} />)
-      ) : (
-        <p>
-          Thread interface <code>{network.thread_iface}</code> not found. Is the OpenThread border router running?
-        </p>
-      )}
-      {network.lan?.length > 0 && (
-        <>
-          <h3 className="edge-subtitle">LAN</h3>
-          {network.lan.map((a) => (
-            <NetworkRow key={a.address} addr={a} />
-          ))}
-        </>
       )}
     </section>
   );
@@ -520,7 +376,11 @@ export function ChangePasswordPanel({ onChanged }) {
             {busy ? "Saving…" : "Change password"}
           </button>
         </div>
-        {error && <p className="edge-error" role="alert">{error}</p>}
+        {error && (
+          <p className="edge-error" role="alert">
+            {error}
+          </p>
+        )}
       </form>
     </section>
   );
@@ -589,7 +449,14 @@ export function AccountsPanel({ currentUser, onCurrentUser }) {
     if (!resetId || busy) return;
     const pw = reset;
     setReset("");
-    if (await update(() => api("/users/" + encodeURIComponent(resetId) + "/password", { method: "POST", body: { password: pw } }))) {
+    if (
+      await update(() =>
+        api("/users/" + encodeURIComponent(resetId) + "/password", {
+          method: "POST",
+          body: { password: pw },
+        }),
+      )
+    ) {
       setResetId(null);
     }
   }
@@ -601,7 +468,11 @@ export function AccountsPanel({ currentUser, onCurrentUser }) {
           <UserRound size={18} /> Accounts
         </h2>
       </div>
-      {error && <p className="edge-error" role="alert">{error}</p>}
+      {error && (
+        <p className="edge-error" role="alert">
+          {error}
+        </p>
+      )}
       <form className="edge-form" onSubmit={create}>
         <h3 className="edge-subtitle">Create user</h3>
         <div className="edge-form-grid">
@@ -659,7 +530,9 @@ export function AccountsPanel({ currentUser, onCurrentUser }) {
               disabled={busy}
               onChange={(e) => {
                 const selected = e.target.value;
-                void update(() => api("/users/" + encodeURIComponent(u.id), { method: "PATCH", body: { role: selected } }));
+                void update(() =>
+                  api("/users/" + encodeURIComponent(u.id), { method: "PATCH", body: { role: selected } }),
+                );
               }}
             >
               {ROLES.map((value) => (
@@ -672,7 +545,14 @@ export function AccountsPanel({ currentUser, onCurrentUser }) {
               type="button"
               className={`secondary-button compact${u.disabled ? "" : " danger-text"}`}
               disabled={busy}
-              onClick={() => void update(() => api("/users/" + encodeURIComponent(u.id), { method: "PATCH", body: { disabled: !u.disabled } }))}
+              onClick={() =>
+                void update(() =>
+                  api("/users/" + encodeURIComponent(u.id), {
+                    method: "PATCH",
+                    body: { disabled: !u.disabled },
+                  }),
+                )
+              }
             >
               {u.disabled ? "Re-enable" : "Disable"}
             </button>

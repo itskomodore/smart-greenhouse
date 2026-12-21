@@ -1,94 +1,121 @@
 import { Chart } from "./Insights";
-import { ArrowLeft, ChevronRight, Droplets, Sun, Thermometer } from "lucide-react";
+import { SymbolIcon } from "./Symbol";
+import { ArrowLeft, ChevronRight } from "lucide-react";
 import { time } from "./edge";
-import plant from "./assets/plant.jpg";
-import basil from "./assets/basil.jpg";
-import monstera from "./assets/monstera.jpg";
-import rosemary from "./assets/rosemary.jpg";
+const measurements = [
+  ["soil_pct", "Soil", "%"],
+  ["t", "Temperature", "°C"],
+  ["rh", "Humidity", "%"],
+  ["light_pct", "Light", "%"],
+];
 
-function imageFor(p) {
-  const text = (p.name + " " + p.species).toLowerCase();
-  if (text.includes("basil")) return basil;
-  if (text.includes("monstera")) return monstera;
-  if (text.includes("rosemary")) return rosemary;
-  return plant;
+function readings(r) {
+  return measurements
+    .filter(([key]) => r?.[key] != null)
+    .map(([key, label, unit]) => [label, Number(r[key].toFixed(1)) + unit]);
 }
-const display = (n, unit = "%") => (n == null ? "—" : Number(n.toFixed(1)) + unit);
 
-export function PlantCard({ item, select }) {
+const icons = ["water_ec", "thermostat", "humidity_percentage", "light_mode"];
+
+export function PlantCard({ item, select, settings, refresh, updating }) {
   const r = item.reading;
+  const open = () => select(item.key);
   return (
-    <button className="plant-card" onClick={() => select(item.key)}>
-      <div className="plant-image" style={{ backgroundImage: "url(" + imageFor(item) + ")" }}>
-        {item.label && <span className="plant-badge">{item.label}</span>}
-      </div>
-      <div className="plant-card-content">
-        <span className="plant-name">
-          <strong>{item.name}</strong>
-          <small>
-            {[item.location, item.species].filter(Boolean).join(" · ") || item.device_uid || "Unassigned"}
-          </small>
-        </span>
-        <ChevronRight size={17} />
+    <article className="plant-card panel">
+      <header className="pair">
+        <button className="node-heading" onClick={open}>
+          <span className="icon-box">
+            <SymbolIcon name="sensors" />
+          </span>
+          <span>
+            <strong>{item.name}</strong>
+            {item.label && (
+              <span className="badge warn">
+                <span className="dot" />
+                {item.label}
+              </span>
+            )}
+          </span>
+        </button>
+        <button className="inspect" aria-label={"Inspect " + item.name + " details"} onClick={open}>
+          <SymbolIcon name="chevron_right" size={24} />
+        </button>
+      </header>
+      {r && (
         <div className="plant-stats">
-          <span>
-            <Droplets size={14} />
-            {display(r?.soil_pct)}
-            <small>MOISTURE</small>
-          </span>
-          <span>
-            <Sun size={14} />
-            {display(r?.light_pct)}
-            <small>LIGHT</small>
-          </span>
-          <span>
-            <Thermometer size={14} />
-            {display(r?.t, "°C")}
-            <small>TEMP</small>
-          </span>
+          {measurements.map(([key, label, unit], i) => {
+            const value = r[key];
+            if (value == null) return null;
+            const soil = refresh && key === "soil_pct" && settings && item.stale === false;
+            return (
+              <div key={key} className={"tile " + key}>
+                <div className="pair">
+                  <span>
+                    <SymbolIcon name={icons[i]} size={18} />
+                    {label}
+                  </span>
+                  {soil && (
+                    <small>
+                      {value < settings.low_threshold
+                        ? "Below start"
+                        : value >= settings.high_threshold
+                          ? "Stop reached"
+                          : "In range"}
+                    </small>
+                  )}
+                </div>
+                <strong>
+                  {Number(value.toFixed(1))}
+                  {unit}
+                </strong>
+                {refresh && unit === "%" && <progress aria-label={label} value={value} max="100" />}
+              </div>
+            );
+          })}
         </div>
-        <small className="report-time">{time(r?.ts)}</small>
-      </div>
-    </button>
+      )}
+      <footer className="pair">
+        <span>{r?.ts ? (refresh ? "Last reading: " : "") + time(r.ts) : "Waiting for first reading"}</span>
+        {refresh ? (
+          <button className="secondary-button compact" disabled={updating} onClick={refresh}>
+            {updating ? "Refreshing…" : "Refresh data"}
+          </button>
+        ) : (
+          <button className="text-button" onClick={open}>
+            Inspect node <SymbolIcon name="north_east" size={16} />
+          </button>
+        )}
+      </footer>
+    </article>
   );
 }
 
-export function Detail({ item, back, edit, settings, water }) {
+export function Detail({ item, back, settings, water }) {
   const r = item.reading;
+  const values = readings(r);
   return (
     <>
       <button className="back-button" onClick={back}>
-        <ArrowLeft size={16} /> Back to garden
+        <ArrowLeft size={16} /> Back to plant profile
       </button>
-      <div className="detail-photo" style={{ backgroundImage: "url(" + imageFor(item) + ")" }} />
       <div className="page-intro">
         <div>
-          <span className="eyebrow">
-            {item.device_uid || "Unassigned"} · {time(r?.ts)}
-          </span>
           <h1>{item.name}</h1>
-          <p>{[item.species, item.location, item.label].filter(Boolean).join(" · ")}</p>
-          <p>Sensor readings inform the shared watering controller. This node does not have its own pump or configuration.</p>
+          {item.label && <p>{item.label}</p>}
+          {r?.ts && <p>{time(r.ts)}</p>}
+          <p>All sensor nodes share one pump and watering configuration.</p>
         </div>
-        {edit && (
-          <button className="text-button" onClick={() => edit(item)}>
-            {item.id ? "Edit plant" : "Assign plant"}
-          </button>
-        )}
       </div>
-      <section className="detail-metrics">
-        {[
-          ["Moisture", display(r?.soil_pct)],
-          ["Light", display(r?.light_pct)],
-          ["Temperature", display(r?.t, "°C")],
-          ["Humidity", display(r?.rh)],
-        ].map(([label, v]) => (
-          <article key={label} className="metric-card">
-            <span className="metric-label">{label}</span>
-            <div className="metric-value">{v}</div>
-          </article>
-        ))}
-      </section>
+      {values.length > 0 && (
+        <section className="detail-metrics">
+          {values.map(([label, v]) => (
+            <article key={label} className="metric-card">
+              <span className="metric-label">{label}</span>
+              <div className="metric-value">{v}</div>
+            </article>
+          ))}
+        </section>
+      )}
       {item.device_uid && (
         <Chart key={item.device_uid} uid={item.device_uid} timestamp={r?.ts} settings={settings} />
       )}

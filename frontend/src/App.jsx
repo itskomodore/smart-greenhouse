@@ -1,57 +1,45 @@
-import { Summary, Analytics, Health } from "./Insights";
+import { Summary } from "./Insights";
 import { useCallback, useEffect, useRef, useState } from "react";
-import {
-  ArrowUpRight,
-  Bell,
-  ChevronRight,
-  CircleAlert,
-  Droplets,
-  Flower2,
-  Home,
-  Radio,
-  ChartSpline,
-  Search,
-  Sprout,
-  UserRound,
-} from "lucide-react";
+import { ArrowUpRight, ChevronRight, Sprout, UserRound } from "lucide-react";
+import { SymbolIcon } from "./Symbol";
+import { Alerts } from "./Alerts";
 import { api, plantViews, time } from "./edge";
-import { AccountsPanel, ChangePasswordPanel, NetworkCard, PlantProfilePanel, SoilCalibration } from "./EdgeTools";
+import { AccountsPanel, ChangePasswordPanel, PlantProfilePanel } from "./EdgeTools";
 import { Detail, PlantCard } from "./Garden";
-import { Watering, History } from "./Watering";
+import { Watering } from "./Watering";
 
 const navigation = [
-  ["home", "Home", Home],
-  ["garden", "Plant profile", Flower2],
-  ["watering", "Watering", Droplets],
-  ["devices", "System health", Radio],
-  ["alerts", "Alerts", Bell],
-  ["analytics", "Analytics", ChartSpline],
-  ["profile", "Profile", UserRound],
+  ["home", "Home", "home"],
+  ["garden", "Plant profile", "potted_plant"],
+  ["watering", "Watering", "water_drop"],
+  ["alerts", "Alerts", "notifications"],
+  ["profile", "Profile"],
 ];
+
 function Logo() {
   return (
     <a className="brand" href="/">
-      <Sprout size={21} strokeWidth={1.8} />
-      <span>sprout</span>
+      <span className="icon-box">
+        <SymbolIcon name="eco" />
+      </span>
+      sprout
     </a>
   );
 }
 
-function Navigation({ active, navigate, count, mobile = false }) {
+function Navigation({ active, navigate, count }) {
   return (
-    <nav className={mobile ? "bottom-nav" : "side-nav"} aria-label="Main navigation">
-      {navigation.slice(0, -1).map(([id, label, Icon]) => (
+    <nav className="side-nav" aria-label="Primary navigation">
+      {navigation.slice(0, -1).map(([id, label, icon]) => (
         <button
           key={id}
-          className={(mobile ? "bottom-nav-item" : "nav-link") + (id === active ? " active" : "")}
+          className="nav-link"
+          aria-current={id === active ? "page" : undefined}
           onClick={() => navigate(id)}
         >
-          <span className={mobile ? "bottom-icon" : undefined}>
-            <Icon size={18} />
-            {mobile && id === "alerts" && count > 0 && <i />}
-          </span>
-          {mobile && id === "devices" ? "Health" : label}
-          {!mobile && id === "alerts" && count > 0 && <small className="nav-count">{count}</small>}
+          <SymbolIcon name={icon} />
+          {label}
+          {id === "alerts" && count > 0 && <small className="nav-count">{count}</small>}
         </button>
       ))}
     </nav>
@@ -66,17 +54,10 @@ function AuthPage({ onSubmit, error, busy }) {
       <div className="auth-shell">
         <div className="auth-visual">
           <Logo />
-          <div>
-            <span className="eyebrow">PLANT DREAMS, GROW HAPPINESS</span>
-            <h1>Make a little room for green.</h1>
-            <p>Your plants are happy you’re here.</p>
-          </div>
         </div>
         <section className="auth-content">
           <div className="auth-heading">
-            <span className="eyebrow">WELCOME BACK</span>
-            <h2>Welcome back.</h2>
-            <p>Log in to your Edge greenhouse.</p>
+            <h2>Sign in to Edge</h2>
           </div>
           <form
             className="auth-form"
@@ -236,6 +217,8 @@ function useDashboard() {
 }
 
 function Dashboard({ user, signedOut }) {
+  const [menu, setMenu] = useState(false);
+  const [updating, setUpdating] = useState(false);
   const [active, setActive] = useState("home");
   const [selected, setSelected] = useState("");
   const [search, setSearch] = useState("");
@@ -243,17 +226,26 @@ function Dashboard({ user, signedOut }) {
   const { data, errors, refresh } = useDashboard();
   const { garden, status, settings } = data;
   const offline = errors.includes("status");
-  const plants = plantViews(data);
+  const plants = plantViews({ ...data, status: offline ? null : status });
   const alarms = status?.alarms ?? [];
   const item = plants.find((p) => p.key === selected);
   const initials = user.username.slice(0, 2).toUpperCase();
   const title = navigation.find(([id]) => id === active)[1];
   const navigate = (page) => {
+    setMenu(false);
     setSelected("");
     setActive(page);
     setSearch("");
     window.scrollTo(0, 0);
   };
+  async function manualRefresh() {
+    setUpdating(true);
+    try {
+      await refresh();
+    } finally {
+      setUpdating(false);
+    }
+  }
   const nav = { active, navigate, count: alarms.length };
   const water = () => navigate("watering");
   const showPlant = (key) => {
@@ -268,189 +260,81 @@ function Dashboard({ user, signedOut }) {
       setLogoutError("Sign out failed. Retry once Edge is reachable.");
     }
   }
-  const filtered = plants.filter((p) =>
-    [p.name, p.location, p.species, p.device_uid]
-      .join(" ")
-      .toLowerCase()
-      .includes(search.trim().toLowerCase()),
+  const filtered = plants.filter((sensor) =>
+    sensor.device_uid.toLowerCase().includes(search.trim().toLowerCase()),
   );
   const cards = (
     <div className="plant-grid">
       {filtered.map((p) => (
-        <PlantCard key={p.key} item={p} select={showPlant} />
+        <PlantCard
+          key={p.key}
+          item={p}
+          select={showPlant}
+          settings={settings}
+          refresh={active === "home" ? manualRefresh : undefined}
+          updating={updating}
+        />
       ))}
     </div>
   );
   const empty = !filtered.length && (
     <section className="panel empty">
       <Sprout size={32} />
-      <h2>
-        {search ? "No matching sensors" : !garden ? "Waiting for sensor data" : "No sensor readings yet"}
-      </h2>
-      <p>
-        {search
-          ? "Try another sensor node ID."
-          : "Sensor nodes appear automatically after their first report."}
-      </p>
+      <h2>{search ? "No matching sensors" : !garden ? "Loading sensors…" : "No sensor readings yet"}</h2>
     </section>
   );
   const home = active === "home";
-  const issue = plants.find((p) => p.label);
   let page;
-  if (item)
-    page = (
-      <Detail
-        item={item}
-        back={() => navigate("garden")}
-        settings={settings}
-        water={water}
-      />
-    );
+  if (item) page = <Detail item={item} back={() => navigate("garden")} settings={settings} water={water} />;
   else if (home || active === "garden")
     page = (
       <>
         <div className="page-intro">
-          <div>
-            <span className="eyebrow">
-              {new Date()
-                .toLocaleDateString([], { weekday: "long", day: "numeric", month: "long" })
-                .toUpperCase()}
-            </span>
-            <h1>{home ? "Your little patch of green." : "Plant profile"}</h1>
-            <p>
-              {garden
-                ? garden.devices.length +
-                  (garden.devices.length === 1 ? " sensor node" : " sensor nodes")
-                : "Connecting to sensors…"}
-            </p>
-          </div>
+          <h1>{home ? "Overview" : "Plant profile"}</h1>
+          <p>
+            {home
+              ? "Live pump status, irrigation runtime, and sensor node health across your edge network."
+              : "Configure the active plant profile for the shared pump and inspect paired sensor nodes."}
+          </p>
         </div>
-        {!home && <PlantProfilePanel canWrite={user.role === "admin" && !offline} onSaved={refresh} />}
-        {home && <Summary status={offline ? null : status} navigate={navigate} />}
         {home ? (
-          <section className="notice-card">
-            <span className="notice-icon">
-              <Droplets size={20} />
-            </span>
-            <div>
-              <strong>Shared pump · {offline ? "unknown" : (status?.pump.state ?? "unknown")}</strong>
-              <small>
-                {issue
-                  ? issue.name + " · " + issue.label
-                  : settings
-                    ? "Automatic watering " +
-                      (settings.auto_enabled ? "enabled" : "disabled") +
-                      " · Thresholds " +
-                      settings.low_threshold +
-                      "–" +
-                      settings.high_threshold +
-                      "%"
-                    : "Waiting for settings"}
-              </small>
-            </div>
-            <button onClick={water} aria-label="Open watering">
-              <ArrowUpRight size={18} />
-            </button>
-          </section>
+          <Summary status={offline ? null : status} settings={settings} navigate={navigate} />
         ) : (
-          <label className="search-field garden-search">
-            <Search size={17} />
-            <input
-              placeholder="Search sensor nodes"
-              value={search}
-              onChange={(e) => setSearch(e.target.value)}
-            />
-          </label>
+          <PlantProfilePanel canWrite={user.role === "admin" && !offline} onSaved={refresh} />
         )}
-        <div className="section-title">
-          <h2>Sensor nodes</h2>
-          {home && (
-            <button className="text-button" onClick={() => navigate("garden")}>
-              View plant profile <ArrowUpRight size={14} />
-            </button>
-          )}
+        <div className={home ? "split" : "paired"}>
+          <section aria-label="Sensor nodes">
+            <div className="section-title">
+              <h2>Sensor nodes {!home && <small className="count">{plants.length}</small>}</h2>
+              {home ? (
+                <button className="text-button" onClick={() => navigate("garden")}>
+                  Plant profile <SymbolIcon name="north_east" size={16} />
+                </button>
+              ) : (
+                <label className="search-field">
+                  <SymbolIcon name="search" />
+                  <input
+                    type="search"
+                    aria-label="Search sensor nodes"
+                    placeholder="Search sensor nodes"
+                    value={search}
+                    onChange={(e) => setSearch(e.target.value)}
+                  />
+                </label>
+              )}
+            </div>
+            {cards}
+            {empty}
+          </section>
+          {home && <Alerts compact alarms={alarms} ready={status && !offline} navigate={navigate} />}
         </div>
-        {cards}
-        {empty}
-        {home && (
-          <div className="home-lower">
-            <History events={data.events?.events.slice(0, 3)} />
-            <section className="panel">
-              <div className="section-title">
-                <h2>Edge status</h2>
-              </div>
-              <p>Database · {offline || !status ? "Unknown" : status.db ? "Online" : "Buffering"}</p>
-              <p>Latest report · {time(data.latest?.reading?.ts)}</p>
-              <button className="text-button" onClick={() => navigate("alerts")}>
-                Active alerts · {status ? alarms.length : "—"} <ChevronRight size={15} />
-              </button>
-            </section>
-          </div>
-        )}
       </>
     );
   else if (active === "watering")
     page = (
-      <Watering
-        data={data}
-        user={user}
-        refresh={refresh}
-        offline={offline || errors.includes("settings")}
-      />
+      <Watering data={data} user={user} refresh={refresh} offline={offline || errors.includes("settings")} />
     );
-  else if (active === "analytics")
-    page = <Analytics plants={plants} settings={settings} />;
-  else if (active === "devices")
-    page = (
-      <>
-        <section className="panel">
-          <Health status={offline ? null : status} />
-          <p>Sensor nodes register on their first valid CoAP report. Select a node to see its history.</p>
-          {plants
-            .filter((p) => p.device_uid)
-            .map((p) => (
-              <button key={p.key} className="reading-row" onClick={() => showPlant(p.key)}>
-                <Radio size={18} />
-                <div>
-                  <strong>{p.device_uid}</strong>
-                  <small>{time(p.reading?.ts)}</small>
-                </div>
-                <span>{offline ? "Unknown" : p.stale ? "Stale" : "Online"}</span>
-                <ChevronRight size={16} />
-              </button>
-            ))}
-          <div className="reading-row">
-            <Droplets size={18} /> Main pump · {offline ? "unknown" : (status?.pump.state ?? "unknown")}
-          </div>
-        </section>
-        <SoilCalibration
-          latest={data.latest?.reading}
-          settings={settings}
-          status={status}
-          canWrite={user.role === "admin" && !offline}
-          onCalibrated={refresh}
-        />
-        <NetworkCard network={status?.network} />
-      </>
-    );
-  else if (active === "alerts")
-    page = (
-      <section className="panel">
-        {!alarms.length && <p>{status && !offline ? "No active alerts." : "Waiting for alarm status."}</p>}
-        {alarms.map((a) => (
-          <article className="reading-row" key={a.code}>
-            <CircleAlert size={19} />
-            <div>
-              <strong>{a.message}</strong>
-              <small>
-                {a.code} · {time(a.since)}
-              </small>
-            </div>
-            {a.severity}
-          </article>
-        ))}
-      </section>
-    );
+  else if (active === "alerts") page = <Alerts alarms={alarms} ready={status && !offline} />;
   else
     page = (
       <>
@@ -477,37 +361,60 @@ function Dashboard({ user, signedOut }) {
     );
   return (
     <div className="app-shell">
-      <aside className="sidebar">
-        <Logo />
-        <span className="nav-caption">YOUR SPACE</span>
-        <Navigation {...nav} />
-        <div className="sidebar-bottom">
-          <button className="profile-link" onClick={() => navigate("profile")}>
-            <span className="avatar">{initials}</span>
-            <span>
-              <strong>{user.username}</strong>
-              <small>{user.role}</small>
-            </span>
-            <ChevronRight size={17} />
+      <aside
+        className="sidebar"
+        onKeyDown={(e) => {
+          if (e.key === "Escape") setMenu(false);
+        }}
+      >
+        <div className="brand-bar">
+          <Logo />
+          <button
+            className="menu-toggle"
+            aria-label="Toggle navigation"
+            aria-controls="navigation"
+            aria-expanded={menu}
+            onClick={() => setMenu(!menu)}
+          >
+            <SymbolIcon name={menu ? "close" : "menu"} />
           </button>
+        </div>
+        <div id="navigation" className={menu ? "expanded" : ""}>
+          <Navigation {...nav} />
+          <div className="sidebar-bottom">
+            <button className="profile-link" onClick={() => navigate("profile")}>
+              <span className="avatar">{initials}</span>
+              <span>
+                <strong>{user.username}</strong>
+                <small>{user.role}</small>
+              </span>
+              <ChevronRight size={17} />
+            </button>
+          </div>
         </div>
       </aside>
       <main className="main-area">
-        <header className="mobile-header">
-          <Logo />
-          <button className="avatar" onClick={() => navigate("profile")}>
-            {initials}
-          </button>
-        </header>
         <header className="topbar">
-          <div className="breadcrumb">
-            <span>My garden</span>
-            <ChevronRight size={14} />
-            <strong>{title}</strong>
+          <div>
+            <span className="edge-pill">
+              <span className={"dot " + (offline ? "offline" : status ? "online" : "")} />
+              Edge
+            </span>
+            <span className="gateway">
+              Local gateway · {plants.length} {plants.length === 1 ? "node" : "nodes"} paired
+            </span>
           </div>
-          <button className="text-button" onClick={refresh}>
-            {offline ? "Reconnect" : "Refresh"} ↻
-          </button>
+          <div>
+            {status && (
+              <span className="sync-time">
+                {offline ? "Last seen" : "Synced"} {time(status.now)}
+              </span>
+            )}
+            <button className="secondary-button" disabled={updating} onClick={manualRefresh}>
+              <SymbolIcon name="refresh" size={18} />
+              {updating ? "Refreshing…" : offline ? "Reconnect" : "Refresh"}
+            </button>
+          </div>
         </header>
         <div className="content-wrap">
           {errors.length > 0 && (
@@ -515,15 +422,17 @@ function Dashboard({ user, signedOut }) {
               Last known data · unavailable now — {errors.join(", ")}. Retrying automatically.
             </p>
           )}
-          {!item && !home && active !== "garden" && (
+          {!item && !home && active !== "garden" && active !== "alerts" && (
             <div className="page-intro">
               <h1>{title}</h1>
+              {active === "watering" && (
+                <p>Manual pump override, actuator diagnostics, and automated controller limits.</p>
+              )}
             </div>
           )}
           {page}
         </div>
       </main>
-      <Navigation {...nav} mobile />
     </div>
   );
 }
