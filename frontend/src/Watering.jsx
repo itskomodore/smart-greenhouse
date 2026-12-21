@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { Droplets } from "lucide-react";
 import { api, time } from "./edge";
-import { IrrigationAdvice, PlantProfilePanel } from "./EdgeTools";
+import { IrrigationAdvice } from "./EdgeTools";
 
 const pending = (cmd) => ["pending", "sent"].includes(cmd?.state);
 
@@ -220,6 +220,7 @@ export function Watering({ data, user, refresh, offline }) {
       </section>
       <div className="panel rules">
         <strong>Controller limits</strong>
+        <p>One set of rules controls the shared pump. The controller evaluates accepted sensor readings; a plant card does not have its own watering schedule or settings.</p>
         {settings && (
           <p>
             Start below {settings.low_threshold}% · Stop at {settings.high_threshold}% · Maximum {max} s per
@@ -241,7 +242,6 @@ export function Watering({ data, user, refresh, offline }) {
           ))}
       </div>
       <IrrigationAdvice />
-      <PlantProfilePanel canWrite={user.role === "admin" && !offline} onSaved={refresh} />
       <History events={events?.events} />
     </>
   );

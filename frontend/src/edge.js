@@ -43,12 +43,8 @@ export function plantViews({ garden, latest, status, settings }) {
   if (live && (!devices.get(live.node_id)?.reading || devices.get(live.node_id).reading.ts <= live.ts)) {
     devices.set(live.node_id, { uid: live.node_id, reading: live });
   }
-  const plants = garden?.plants ?? [];
-  const bound = new Set(plants.map((p) => p.device_uid));
-  const unassigned = [...devices.keys()]
-    .filter((id) => !bound.has(id))
-    .map((uid) => ({ name: uid, device_uid: uid, location: "Unassigned sensor" }));
-  return [...plants, ...unassigned].map((p) => {
+  const sensors = [...devices.keys()].map((uid) => ({ name: uid, device_uid: uid, location: "Sensor node" }));
+  return sensors.map((p) => {
     const r = devices.get(p.device_uid)?.reading;
     const age = r && status ? (Date.parse(status.now) - Date.parse(r.ts)) / 1000 : null;
     const stale = !settings || age == null || age > settings.stale_timeout_s;
@@ -61,7 +57,7 @@ export function plantViews({ garden, latest, status, settings }) {
           : r.soil_pct == null
             ? "Soil unavailable"
             : r.soil_pct < settings.low_threshold
-              ? "Below threshold"
+              ? "Below shared threshold"
               : "";
     return { ...p, key: p.id ? "plant-" + p.id : "node-" + p.device_uid, reading: r, label, stale };
   });

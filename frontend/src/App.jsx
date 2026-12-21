@@ -8,7 +8,6 @@ import {
   Droplets,
   Flower2,
   Home,
-  Plus,
   Radio,
   ChartSpline,
   Search,
@@ -16,13 +15,13 @@ import {
   UserRound,
 } from "lucide-react";
 import { api, plantViews, time } from "./edge";
-import { AccountsPanel, ChangePasswordPanel, NetworkCard, SoilCalibration } from "./EdgeTools";
-import { Detail, PlantCard, PlantEditor } from "./Garden";
+import { AccountsPanel, ChangePasswordPanel, NetworkCard, PlantProfilePanel, SoilCalibration } from "./EdgeTools";
+import { Detail, PlantCard } from "./Garden";
 import { Watering, History } from "./Watering";
 
 const navigation = [
   ["home", "Home", Home],
-  ["garden", "Garden", Flower2],
+  ["garden", "Plant profile", Flower2],
   ["watering", "Watering", Droplets],
   ["devices", "System health", Radio],
   ["alerts", "Alerts", Bell],
@@ -239,7 +238,6 @@ function useDashboard() {
 function Dashboard({ user, signedOut }) {
   const [active, setActive] = useState("home");
   const [selected, setSelected] = useState("");
-  const [editing, setEditing] = useState(null);
   const [search, setSearch] = useState("");
   const [logoutError, setLogoutError] = useState("");
   const { data, errors, refresh } = useDashboard();
@@ -248,7 +246,6 @@ function Dashboard({ user, signedOut }) {
   const plants = plantViews(data);
   const alarms = status?.alarms ?? [];
   const item = plants.find((p) => p.key === selected);
-  const admin = user.role === "admin" && garden && !errors.includes("garden");
   const initials = user.username.slice(0, 2).toUpperCase();
   const title = navigation.find(([id]) => id === active)[1];
   const navigate = (page) => {
@@ -288,12 +285,12 @@ function Dashboard({ user, signedOut }) {
     <section className="panel empty">
       <Sprout size={32} />
       <h2>
-        {search ? "No matching plants" : !garden ? "Waiting for garden data" : "Your garden is ready"}
+        {search ? "No matching sensors" : !garden ? "Waiting for sensor data" : "No sensor readings yet"}
       </h2>
       <p>
         {search
-          ? "Try another plant name or node ID."
-          : "Sensor nodes appear automatically after their first report. An admin can assign them to plants."}
+          ? "Try another sensor node ID."
+          : "Sensor nodes appear automatically after their first report."}
       </p>
     </section>
   );
@@ -304,7 +301,6 @@ function Dashboard({ user, signedOut }) {
     page = (
       <Detail
         item={item}
-        edit={admin ? setEditing : null}
         back={() => navigate("garden")}
         settings={settings}
         water={water}
@@ -320,24 +316,16 @@ function Dashboard({ user, signedOut }) {
                 .toLocaleDateString([], { weekday: "long", day: "numeric", month: "long" })
                 .toUpperCase()}
             </span>
-            <h1>{home ? "Your little patch of green." : "Your garden"}</h1>
+            <h1>{home ? "Your little patch of green." : "Plant profile"}</h1>
             <p>
               {garden
-                ? garden.plants.length +
-                  (garden.plants.length === 1 ? " plant" : " plants") +
-                  " · " +
-                  garden.devices.length +
+                ? garden.devices.length +
                   (garden.devices.length === 1 ? " sensor node" : " sensor nodes")
-                : "Connecting to your garden…"}
+                : "Connecting to sensors…"}
             </p>
           </div>
-          {admin && (
-            <button className="primary-button add-plant" onClick={() => setEditing({})}>
-              <Plus size={16} />
-              Add plant
-            </button>
-          )}
         </div>
+        {!home && <PlantProfilePanel canWrite={user.role === "admin" && !offline} onSaved={refresh} />}
         {home && <Summary status={offline ? null : status} navigate={navigate} />}
         {home ? (
           <section className="notice-card">
@@ -368,17 +356,17 @@ function Dashboard({ user, signedOut }) {
           <label className="search-field garden-search">
             <Search size={17} />
             <input
-              placeholder="Search by plant or sensor"
+              placeholder="Search sensor nodes"
               value={search}
               onChange={(e) => setSearch(e.target.value)}
             />
           </label>
         )}
         <div className="section-title">
-          <h2>Plants & sensors</h2>
+          <h2>Sensor nodes</h2>
           {home && (
             <button className="text-button" onClick={() => navigate("garden")}>
-              View garden <ArrowUpRight size={14} />
+              View plant profile <ArrowUpRight size={14} />
             </button>
           )}
         </div>
@@ -536,18 +524,6 @@ function Dashboard({ user, signedOut }) {
         </div>
       </main>
       <Navigation {...nav} mobile />
-      {editing && (
-        <PlantEditor
-          initial={editing}
-          garden={garden}
-          close={() => setEditing(null)}
-          saved={() => {
-            setEditing(null);
-            navigate("garden");
-            refresh();
-          }}
-        />
-      )}
     </div>
   );
 }

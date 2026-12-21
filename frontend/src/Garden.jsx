@@ -1,7 +1,6 @@
 import { Chart } from "./Insights";
-import { useState } from "react";
-import { ArrowLeft, ChevronRight, Droplets, Sun, Thermometer, X } from "lucide-react";
-import { api, time } from "./edge";
+import { ArrowLeft, ChevronRight, Droplets, Sun, Thermometer } from "lucide-react";
+import { time } from "./edge";
 import plant from "./assets/plant.jpg";
 import basil from "./assets/basil.jpg";
 import monstera from "./assets/monstera.jpg";
@@ -54,91 +53,6 @@ export function PlantCard({ item, select }) {
   );
 }
 
-export function PlantEditor({ initial, garden, close, saved }) {
-  const [error, setError] = useState("");
-  const [busy, setBusy] = useState(false);
-  const [confirm, setConfirm] = useState(false);
-  const available = garden.devices.filter(
-    (d) => !garden.plants.some((p) => p.id !== initial.id && p.device_uid === d.uid),
-  );
-  async function save(event) {
-    event.preventDefault();
-    const form = new FormData(event.currentTarget);
-    const body = { ...Object.fromEntries(form), device_uid: form.get("device_uid") || null };
-    setBusy(true);
-    try {
-      const path = "/garden" + (initial.id ? "/" + initial.id : "");
-      await api(path, confirm ? { method: "DELETE" } : { method: initial.id ? "PUT" : "POST", body });
-      saved();
-    } catch (e) {
-      setError(e.message);
-    } finally {
-      setBusy(false);
-    }
-  }
-  return (
-    <div className="modal-backdrop">
-      <section className="modal" role="dialog" aria-modal="true" aria-label="Plant details">
-        <div className="modal-heading">
-          <h2>{initial.id ? "Edit plant" : "Add a plant"}</h2>
-          <button className="icon-button" aria-label="Close" onClick={close}>
-            <X size={19} />
-          </button>
-        </div>
-        <form className="modal-form" onSubmit={save}>
-          {confirm ? (
-            <p>Remove {initial.name} from your garden? Sensor history will be kept.</p>
-          ) : (
-            <>
-              <label>
-                Name
-                <input
-                  name="name"
-                  autoFocus
-                  required
-                  maxLength="80"
-                  defaultValue={initial.id ? initial.name : ""}
-                />
-              </label>
-              <label>
-                Species
-                <input name="species" maxLength="100" defaultValue={initial.species} />
-              </label>
-              <label>
-                Location
-                <input name="location" maxLength="100" defaultValue={initial.id ? initial.location : ""} />
-              </label>
-              <label>
-                Sensor node
-                <select name="device_uid" defaultValue={initial.device_uid || ""}>
-                  <option value="">Assign later</option>
-                  {available.map((d) => (
-                    <option key={d.uid}>{d.uid}</option>
-                  ))}
-                </select>
-              </label>
-            </>
-          )}
-          {error && <p role="alert">{error}</p>}
-          <button className="primary-button" disabled={busy}>
-            {confirm ? "Confirm removal" : "Save plant"}
-          </button>
-          {initial.id && (
-            <button
-              type="button"
-              className="text-button"
-              disabled={busy}
-              onClick={() => setConfirm(!confirm)}
-            >
-              {confirm ? "Cancel" : "Remove plant"}
-            </button>
-          )}
-        </form>
-      </section>
-    </div>
-  );
-}
-
 export function Detail({ item, back, edit, settings, water }) {
   const r = item.reading;
   return (
@@ -154,6 +68,7 @@ export function Detail({ item, back, edit, settings, water }) {
           </span>
           <h1>{item.name}</h1>
           <p>{[item.species, item.location, item.label].filter(Boolean).join(" · ")}</p>
+          <p>Sensor readings inform the shared watering controller. This node does not have its own pump or configuration.</p>
         </div>
         {edit && (
           <button className="text-button" onClick={() => edit(item)}>

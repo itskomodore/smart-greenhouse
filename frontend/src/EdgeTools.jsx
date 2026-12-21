@@ -206,16 +206,17 @@ export function PlantProfilePanel({ canWrite, onSaved }) {
     <section className="panel" aria-label="Plant profile">
       <div className="section-title">
         <h2>
-          <Sprout size={18} /> Plant profile
+          <Sprout size={18} /> Current plant
         </h2>
       </div>
+      <p className="edge-note">One plant profile and one watering configuration are active at a time. Change the profile below and choose how to configure watering.</p>
       {saved ? (
-        <p>
-          <strong>{saved.name}</strong>
-          {saved.growth_stage ? " · " + saved.growth_stage : ""}
-          {saved.soil_type ? " · " + saved.soil_type : ""}
-          {saved.notes ? " — " + saved.notes : ""}
-        </p>
+        <dl>
+          <dt>Plant name</dt><dd>{saved.name}</dd>
+          <dt>Growth stage</dt><dd>{saved.growth_stage || "Not provided"}</dd>
+          <dt>Soil type</dt><dd>{saved.soil_type || "Not provided"}</dd>
+          <dt>Notes</dt><dd>{saved.notes || "Not provided"}</dd>
+        </dl>
       ) : (
         <p>No plant profile yet. Current settings remain active.</p>
       )}
@@ -242,20 +243,22 @@ export function PlantProfilePanel({ canWrite, onSaved }) {
           </div>
           <div className="edge-actions">
             <button className="primary-button" type="submit" disabled={busy}>
-              Configure watering
+              Confirm plant change
             </button>
           </div>
         </form>
       )}
       {open && options && selected && (
-        <div className="edge-form nested" role="dialog" aria-label="Select plant configuration">
-          <h3 className="edge-subtitle">Select plant configuration</h3>
+        <div className="modal-backdrop"><div className="modal edge-form" role="dialog" aria-modal="true" aria-label="Select plant configuration">
+          <h3 className="edge-subtitle">Select shared watering configuration</h3>
+          <p className="edge-note">Confirming applies the selected settings to the shared pump. AI suggestions are editable and must be confirmed.</p>
           <div className="pill-tabs" role="group" aria-label="Configuration source">
             {["current", "default", "custom"].map((value) => (
               <button
                 key={value}
                 type="button"
                 aria-pressed={choice === value}
+                disabled={busy}
                 onClick={() => setChoice(value)}
               >
                 {value}
@@ -316,7 +319,8 @@ export function PlantProfilePanel({ canWrite, onSaved }) {
               Cancel
             </button>
           </div>
-        </div>
+          {error && <p className="edge-error" role="alert">{error}</p>}
+        </div></div>
       )}
     </section>
   );
